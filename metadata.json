@@ -1,0 +1,6 @@
+{
+  "name": "SIM-Pembelajaran",
+  "description": "Sistem Informasi Manajemen Perangkat Pembelajaran Guru terintegrasi: CP/TP/ATP, Kaldik, Prota, Prosem, Rencana Pembelajaran Mendalam, Jadwal Mengajar, Jurnal Harian, Daftar Hadir Siswa, Media Pembelajaran, Instrumen Asesmen, dan KKTP.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

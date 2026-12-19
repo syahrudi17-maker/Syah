@@ -1,0 +1,776 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.get('email_verified', false) == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        (request.auth.token.get('email', '') is string &&
+          request.auth.token.get('email', '').lower() == 'syahrudi17@guru.sma.belajar.id') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isVerified() && request.auth.uid == uid;
+    }
+
+    function ownsResource() {
+      return isVerified() && existing().ownerId == request.auth.uid;
+    }
+
+    function strOk(val, max) {
+      return val is string && val.size() <= max;
+    }
+
+    function optStr(data, key, max) {
+      return !(key in data) || (data[key] is string && data[key].size() <= max);
+    }
+
+    function optNum(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function optBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    function optStrList(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    function hasCreateBase(data) {
+      return data.ownerId == request.auth.uid &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+    }
+
+    function hasUpdateBase(data) {
+      return data.ownerId == existing().ownerId &&
+        data.createdAt == existing().createdAt &&
+        data.updatedAt == request.time;
+    }
+
+    // 1. Admins registry
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. User profiles (PII isolated per user / admin)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'nip', 'nuptk', 'role', 'specialty', 'phone', 'schoolId', 'photoUrl', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        strOk(data.displayName, 150) &&
+        strOk(data.email, 200) &&
+        data.role in ['admin', 'guru'] &&
+        optStr(data, 'nip', 50) &&
+        optStr(data, 'nuptk', 50) &&
+        optStr(data, 'specialty', 120) &&
+        optStr(data, 'phone', 40) &&
+        optStr(data, 'schoolId', 128) &&
+        optStr(data, 'photoUrl', 500);
+    }
+
+    match /user_profiles/{userId} {
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().role == 'guru' || isAdmin());
+      allow update: if isValidId(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'nip', 'nuptk', 'specialty', 'phone', 'schoolId', 'photoUrl', 'updatedAt'])) ||
+          isAdmin()
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 3. Schools
+    function isValidSchool(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'educationLevel', 'timezone', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'npsn', 'educationLevel', 'address', 'city', 'province', 'principalName', 'principalNip', 'timezone', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.name, 200) &&
+        strOk(data.educationLevel, 40) &&
+        strOk(data.timezone, 60) &&
+        optStr(data, 'npsn', 30) &&
+        optStr(data, 'address', 400) &&
+        optStr(data, 'city', 120) &&
+        optStr(data, 'province', 120) &&
+        optStr(data, 'principalName', 150) &&
+        optStr(data, 'principalNip', 50);
+    }
+
+    match /schools/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidSchool(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidSchool(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'npsn', 'educationLevel', 'address', 'city', 'province', 'principalName', 'principalNip', 'timezone', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 4. Academic Years
+    function isValidAcademicYear(data) {
+      return data.keys().hasAll(['ownerId', 'label', 'startDate', 'endDate', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'label', 'startDate', 'endDate', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.label, 40) &&
+        strOk(data.startDate, 20) &&
+        strOk(data.endDate, 20) &&
+        data.isActive is bool;
+    }
+
+    match /academic_years/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidAcademicYear(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidAcademicYear(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['label', 'startDate', 'endDate', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 5. Semesters
+    function isValidSemester(data) {
+      return data.keys().hasAll(['ownerId', 'academicYearId', 'name', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'academicYearId', 'name', 'startDate', 'endDate', 'effectiveWeeks', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.academicYearId, 128) &&
+        data.name in ['Ganjil', 'Genap'] &&
+        data.isActive is bool &&
+        optStr(data, 'startDate', 20) &&
+        optStr(data, 'endDate', 20) &&
+        optNum(data, 'effectiveWeeks');
+    }
+
+    match /semesters/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidSemester(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidSemester(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['academicYearId', 'name', 'startDate', 'endDate', 'effectiveWeeks', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 6. Subjects
+    function isValidSubject(data) {
+      return data.keys().hasAll(['ownerId', 'code', 'name', 'phase', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'code', 'name', 'groupName', 'phase', 'weeklyHours', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.code, 30) &&
+        strOk(data.name, 150) &&
+        strOk(data.phase, 20) &&
+        optStr(data, 'groupName', 80) &&
+        optNum(data, 'weeklyHours');
+    }
+
+    match /subjects/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidSubject(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidSubject(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'groupName', 'phase', 'weeklyHours', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 7. Classes
+    function isValidClass(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'gradeLevel', 'phase', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'gradeLevel', 'phase', 'academicYearId', 'homeroomTeacher', 'capacity', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.name, 60) &&
+        strOk(data.gradeLevel, 20) &&
+        strOk(data.phase, 20) &&
+        optStr(data, 'academicYearId', 128) &&
+        optStr(data, 'homeroomTeacher', 150) &&
+        optNum(data, 'capacity');
+    }
+
+    match /classes/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidClass(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidClass(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'gradeLevel', 'phase', 'academicYearId', 'homeroomTeacher', 'capacity', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 8. Students (PII isolated per teacher/admin)
+    function isValidStudent(data) {
+      return data.keys().hasAll(['ownerId', 'nis', 'fullName', 'gender', 'classId', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'nis', 'nisn', 'fullName', 'gender', 'classId', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.nis, 40) &&
+        strOk(data.fullName, 150) &&
+        data.gender in ['L', 'P'] &&
+        strOk(data.classId, 128) &&
+        data.status in ['aktif', 'mutasi', 'lulus'] &&
+        optStr(data, 'nisn', 40) &&
+        optStr(data, 'notes', 400);
+    }
+
+    match /students/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidStudent(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidStudent(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nisn', 'fullName', 'gender', 'classId', 'status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 9. Curriculum Versions
+    function isValidCurriculumVersion(data) {
+      return data.keys().hasAll(['ownerId', 'code', 'name', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'code', 'name', 'effectiveYear', 'isActive', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.code, 40) &&
+        strOk(data.name, 150) &&
+        data.isActive is bool &&
+        optStr(data, 'effectiveYear', 20);
+    }
+
+    match /curriculum_versions/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidCurriculumVersion(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidCurriculumVersion(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'effectiveYear', 'isActive', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 10. Learning Outcomes (CP)
+    function isValidLearningOutcome(data) {
+      return data.keys().hasAll(['ownerId', 'code', 'subjectId', 'phase', 'element', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'code', 'subjectId', 'curriculumVersionId', 'phase', 'element', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.code, 40) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.phase, 20) &&
+        strOk(data.element, 150) &&
+        strOk(data.description, 3000) &&
+        data.status in ['aktif', 'arsip'] &&
+        optStr(data, 'curriculumVersionId', 128);
+    }
+
+    match /learning_outcomes/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidLearningOutcome(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidLearningOutcome(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['code', 'subjectId', 'curriculumVersionId', 'phase', 'element', 'description', 'status', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 11. Learning Objectives (TP)
+    function isValidLearningObjective(data) {
+      return data.keys().hasAll(['ownerId', 'cpId', 'subjectId', 'code', 'phase', 'gradeLevel', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'cpId', 'subjectId', 'code', 'phase', 'gradeLevel', 'semester', 'description', 'jpAllocation', 'sequenceOrder', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.cpId, 128) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.code, 40) &&
+        strOk(data.phase, 20) &&
+        strOk(data.gradeLevel, 20) &&
+        strOk(data.description, 2000) &&
+        data.status in ['aktif', 'arsip'] &&
+        (!( 'semester' in data) || data.semester in ['Ganjil', 'Genap']) &&
+        optNum(data, 'jpAllocation') &&
+        optNum(data, 'sequenceOrder');
+    }
+
+    match /learning_objectives/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidLearningObjective(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidLearningObjective(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['cpId', 'subjectId', 'code', 'phase', 'gradeLevel', 'semester', 'description', 'jpAllocation', 'sequenceOrder', 'status', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 12. Learning Paths (ATP)
+    function isValidLearningPath(data) {
+      return data.keys().hasAll(['ownerId', 'subjectId', 'phase', 'gradeLevel', 'title', 'objectiveIds', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'subjectId', 'academicYearId', 'phase', 'gradeLevel', 'title', 'objectiveIds', 'notes', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.phase, 20) &&
+        strOk(data.gradeLevel, 20) &&
+        strOk(data.title, 200) &&
+        optStrList(data, 'objectiveIds', 80) &&
+        data.status in ['draft', 'aktif', 'arsip'] &&
+        optStr(data, 'academicYearId', 128) &&
+        optStr(data, 'notes', 2000);
+    }
+
+    match /learning_paths/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidLearningPath(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidLearningPath(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'academicYearId', 'phase', 'gradeLevel', 'title', 'objectiveIds', 'notes', 'status', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 13. Calendar Events (Kaldik)
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'eventType', 'startDate', 'endDate', 'isEffectiveDay', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'academicYearId', 'semester', 'title', 'eventType', 'startDate', 'endDate', 'isEffectiveDay', 'description', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.title, 200) &&
+        data.eventType in ['efektif', 'libur', 'kegiatan', 'ujian'] &&
+        strOk(data.startDate, 20) &&
+        strOk(data.endDate, 20) &&
+        data.isEffectiveDay is bool &&
+        optStr(data, 'academicYearId', 128) &&
+        (!( 'semester' in data) || data.semester in ['Ganjil', 'Genap']) &&
+        optStr(data, 'description', 1000);
+    }
+
+    match /calendar_events/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidCalendarEvent(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidCalendarEvent(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['academicYearId', 'semester', 'title', 'eventType', 'startDate', 'endDate', 'isEffectiveDay', 'description', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 14. Annual Programs (Prota)
+    function isValidAnnualProgram(data) {
+      return data.keys().hasAll(['ownerId', 'subjectId', 'classId', 'title', 'totalJp', 'objectiveIds', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'academicYearId', 'subjectId', 'classId', 'title', 'totalJp', 'objectiveIds', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        strOk(data.title, 200) &&
+        data.totalJp is number &&
+        optStrList(data, 'objectiveIds', 80) &&
+        optStr(data, 'academicYearId', 128) &&
+        optStr(data, 'notes', 2000);
+    }
+
+    match /annual_programs/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidAnnualProgram(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidAnnualProgram(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['academicYearId', 'subjectId', 'classId', 'title', 'totalJp', 'objectiveIds', 'notes', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 15. Semester Programs (Prosem)
+    function isValidSemesterProgram(data) {
+      return data.keys().hasAll(['ownerId', 'subjectId', 'classId', 'semester', 'title', 'allocations', 'totalJp', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'annualProgramId', 'subjectId', 'classId', 'semester', 'title', 'allocations', 'totalJp', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        data.semester in ['Ganjil', 'Genap'] &&
+        strOk(data.title, 200) &&
+        data.allocations is list && data.allocations.size() <= 80 &&
+        data.totalJp is number &&
+        optStr(data, 'annualProgramId', 128);
+    }
+
+    match /semester_programs/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidSemesterProgram(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidSemesterProgram(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['annualProgramId', 'subjectId', 'classId', 'semester', 'title', 'allocations', 'totalJp', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 16. Media Files (Bank Media Pembelajaran)
+    function isValidMediaFile(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'category', 'fileType', 'url', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'title', 'category', 'fileType', 'url', 'fileName', 'fileSizeKb', 'tags', 'subjectId', 'description', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.title, 200) &&
+        strOk(data.category, 80) &&
+        data.fileType in ['PDF', 'DOCX', 'XLSX', 'PPTX', 'JPG', 'PNG', 'MP4', 'LINK'] &&
+        strOk(data.url, 1000) &&
+        data.status in ['aktif', 'arsip'] &&
+        optStr(data, 'fileName', 240) &&
+        optNum(data, 'fileSizeKb') &&
+        optStrList(data, 'tags', 20) &&
+        optStr(data, 'subjectId', 128) &&
+        optStr(data, 'description', 1500);
+    }
+
+    match /media_files/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidMediaFile(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidMediaFile(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'fileType', 'url', 'fileName', 'fileSizeKb', 'tags', 'subjectId', 'description', 'status', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 17. Learning Plans (Rencana Pembelajaran Mendalam)
+    function isValidLearningPlan(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'subjectId', 'classId', 'phase', 'semester', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'schoolName', 'teacherName', 'academicYearId', 'semester',
+          'subjectId', 'classId', 'phase', 'timeAllocation', 'cpId', 'atpId',
+          'objectiveIds', 'mediaIds', 'assessmentIds',
+          'studentCharacteristics', 'materialSummary', 'initialCompetency', 'learningNeeds',
+          'pedagogicalPractice', 'learningEnvironment', 'digitalTechnology', 'learningPartnership',
+          'expUnderstand', 'expApply', 'expReflect',
+          'activityOpening', 'activityCore', 'activityClosing',
+          'assessmentDiagnostic', 'assessmentFormative', 'assessmentSummative',
+          'references', 'teacherReflection', 'studentReflection', 'enrichment', 'remedial',
+          'revisionNumber', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        strOk(data.title, 220) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        strOk(data.phase, 20) &&
+        data.semester in ['Ganjil', 'Genap'] &&
+        data.status in ['draft', 'final', 'arsip'] &&
+        optStr(data, 'schoolName', 200) &&
+        optStr(data, 'teacherName', 150) &&
+        optStr(data, 'academicYearId', 128) &&
+        optStr(data, 'timeAllocation', 80) &&
+        optStr(data, 'cpId', 128) &&
+        optStr(data, 'atpId', 128) &&
+        optStrList(data, 'objectiveIds', 40) &&
+        optStrList(data, 'mediaIds', 40) &&
+        optStrList(data, 'assessmentIds', 40) &&
+        optStr(data, 'studentCharacteristics', 2000) &&
+        optStr(data, 'materialSummary', 2000) &&
+        optStr(data, 'initialCompetency', 2000) &&
+        optStr(data, 'learningNeeds', 2000) &&
+        optStr(data, 'pedagogicalPractice', 2000) &&
+        optStr(data, 'learningEnvironment', 1500) &&
+        optStr(data, 'digitalTechnology', 1500) &&
+        optStr(data, 'learningPartnership', 1500) &&
+        optStr(data, 'expUnderstand', 2000) &&
+        optStr(data, 'expApply', 2000) &&
+        optStr(data, 'expReflect', 2000) &&
+        optStr(data, 'activityOpening', 2500) &&
+        optStr(data, 'activityCore', 4000) &&
+        optStr(data, 'activityClosing', 2000) &&
+        optStr(data, 'assessmentDiagnostic', 1500) &&
+        optStr(data, 'assessmentFormative', 1500) &&
+        optStr(data, 'assessmentSummative', 1500) &&
+        optStr(data, 'references', 1500) &&
+        optStr(data, 'teacherReflection', 1500) &&
+        optStr(data, 'studentReflection', 1500) &&
+        optStr(data, 'enrichment', 1500) &&
+        optStr(data, 'remedial', 1500) &&
+        optNum(data, 'revisionNumber');
+    }
+
+    match /learning_plans/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidLearningPlan(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidLearningPlan(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'schoolName', 'teacherName', 'academicYearId', 'semester',
+          'subjectId', 'classId', 'phase', 'timeAllocation', 'cpId', 'atpId',
+          'objectiveIds', 'mediaIds', 'assessmentIds',
+          'studentCharacteristics', 'materialSummary', 'initialCompetency', 'learningNeeds',
+          'pedagogicalPractice', 'learningEnvironment', 'digitalTechnology', 'learningPartnership',
+          'expUnderstand', 'expApply', 'expReflect',
+          'activityOpening', 'activityCore', 'activityClosing',
+          'assessmentDiagnostic', 'assessmentFormative', 'assessmentSummative',
+          'references', 'teacherReflection', 'studentReflection', 'enrichment', 'remedial',
+          'revisionNumber', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 18. Teaching Schedules
+    function isValidTeachingSchedule(data) {
+      return data.keys().hasAll(['ownerId', 'subjectId', 'classId', 'dayOfWeek', 'startTime', 'endTime', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'subjectId', 'classId', 'teacherName', 'dayOfWeek', 'startTime', 'endTime', 'room', 'academicYearId', 'semester', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        data.dayOfWeek in ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] &&
+        strOk(data.startTime, 10) &&
+        strOk(data.endTime, 10) &&
+        optStr(data, 'teacherName', 150) &&
+        optStr(data, 'room', 80) &&
+        optStr(data, 'academicYearId', 128) &&
+        (!( 'semester' in data) || data.semester in ['Ganjil', 'Genap']) &&
+        optStr(data, 'notes', 500);
+    }
+
+    match /teaching_schedules/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidTeachingSchedule(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidTeachingSchedule(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['subjectId', 'classId', 'teacherName', 'dayOfWeek', 'startTime', 'endTime', 'room', 'academicYearId', 'semester', 'notes', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 19. Teaching Sessions (Pertemuan Aktual)
+    function isValidTeachingSession(data) {
+      return data.keys().hasAll(['ownerId', 'subjectId', 'classId', 'sessionDate', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'scheduleId', 'subjectId', 'classId', 'learningPlanId', 'sessionDate', 'startTime', 'endTime', 'meetingNumber', 'topic', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        strOk(data.sessionDate, 20) &&
+        data.status in ['terjadwal', 'terlaksana', 'ditunda', 'batal'] &&
+        optStr(data, 'scheduleId', 128) &&
+        optStr(data, 'learningPlanId', 128) &&
+        optStr(data, 'startTime', 10) &&
+        optStr(data, 'endTime', 10) &&
+        optNum(data, 'meetingNumber') &&
+        optStr(data, 'topic', 200);
+    }
+
+    match /teaching_sessions/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidTeachingSession(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidTeachingSession(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['scheduleId', 'subjectId', 'classId', 'learningPlanId', 'sessionDate', 'startTime', 'endTime', 'meetingNumber', 'topic', 'status', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 20. Teaching Journals (Jurnal Harian Guru)
+    function isValidTeachingJournal(data) {
+      return data.keys().hasAll(['ownerId', 'subjectId', 'classId', 'journalDate', 'material', 'realizedMinutes', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'sessionId', 'subjectId', 'classId', 'learningPlanId', 'objectiveIds', 'journalDate', 'material', 'activityOpening', 'activityCore', 'activityClosing', 'realizedMinutes', 'obstacles', 'reflection', 'followUp', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        strOk(data.journalDate, 20) &&
+        strOk(data.material, 1500) &&
+        data.realizedMinutes is number &&
+        optStr(data, 'sessionId', 128) &&
+        optStr(data, 'learningPlanId', 128) &&
+        optStrList(data, 'objectiveIds', 40) &&
+        optStr(data, 'activityOpening', 1500) &&
+        optStr(data, 'activityCore', 2500) &&
+        optStr(data, 'activityClosing', 1500) &&
+        optStr(data, 'obstacles', 1500) &&
+        optStr(data, 'reflection', 1500) &&
+        optStr(data, 'followUp', 1500);
+    }
+
+    match /teaching_journals/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidTeachingJournal(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidTeachingJournal(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['sessionId', 'subjectId', 'classId', 'learningPlanId', 'objectiveIds', 'journalDate', 'material', 'activityOpening', 'activityCore', 'activityClosing', 'realizedMinutes', 'obstacles', 'reflection', 'followUp', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 21. Student Attendances (Daftar Hadir Siswa)
+    function isValidStudentAttendance(data) {
+      return data.keys().hasAll(['ownerId', 'classId', 'subjectId', 'studentId', 'attendanceDate', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'sessionId', 'classId', 'subjectId', 'studentId', 'attendanceDate', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.classId, 128) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.studentId, 128) &&
+        strOk(data.attendanceDate, 20) &&
+        data.status in ['hadir', 'sakit', 'izin', 'alpa', 'terlambat'] &&
+        optStr(data, 'sessionId', 128) &&
+        optStr(data, 'notes', 400);
+    }
+
+    match /student_attendances/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidStudentAttendance(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidStudentAttendance(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['sessionId', 'classId', 'subjectId', 'studentId', 'attendanceDate', 'status', 'notes', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 22. Assessment Instruments
+    function isValidAssessmentInstrument(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'type', 'subjectId', 'classId', 'weight', 'maxScore', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'title', 'type', 'subjectId', 'classId', 'learningPlanId', 'objectiveIds', 'assessmentDate', 'weight', 'maxScore', 'blueprint', 'indicators', 'questions', 'rubric', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.title, 220) &&
+        data.type in ['diagnostik', 'formatif', 'sumatif', 'observasi', 'proyek', 'praktik', 'portofolio'] &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        data.weight is number &&
+        data.maxScore is number &&
+        data.status in ['draft', 'aktif', 'selesai'] &&
+        optStr(data, 'learningPlanId', 128) &&
+        optStrList(data, 'objectiveIds', 40) &&
+        optStr(data, 'assessmentDate', 20) &&
+        optStr(data, 'blueprint', 3000) &&
+        optStr(data, 'indicators', 2500) &&
+        optStr(data, 'questions', 4000) &&
+        optStr(data, 'rubric', 3000);
+    }
+
+    match /assessment_instruments/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidAssessmentInstrument(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidAssessmentInstrument(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'type', 'subjectId', 'classId', 'learningPlanId', 'objectiveIds', 'assessmentDate', 'weight', 'maxScore', 'blueprint', 'indicators', 'questions', 'rubric', 'status', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 23. Assessment Results
+    function isValidAssessmentResult(data) {
+      return data.keys().hasAll(['ownerId', 'instrumentId', 'subjectId', 'classId', 'studentId', 'score', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'instrumentId', 'subjectId', 'classId', 'studentId', 'objectiveId', 'score', 'feedback', 'evaluatedAt', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.instrumentId, 128) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        strOk(data.studentId, 128) &&
+        data.score is number &&
+        optStr(data, 'objectiveId', 128) &&
+        optStr(data, 'feedback', 800) &&
+        optStr(data, 'evaluatedAt', 30);
+    }
+
+    match /assessment_results/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidAssessmentResult(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidAssessmentResult(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['instrumentId', 'subjectId', 'classId', 'studentId', 'objectiveId', 'score', 'feedback', 'evaluatedAt', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 24. KKTP Criteria
+    function isValidKktpCriterion(data) {
+      return data.keys().hasAll(['ownerId', 'objectiveId', 'subjectId', 'classId', 'approach', 'thresholdScore', 'version', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'objectiveId', 'subjectId', 'classId', 'approach', 'thresholdScore', 'indicators', 'rubricSummary', 'interventionNote', 'version', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.objectiveId, 128) &&
+        strOk(data.subjectId, 128) &&
+        strOk(data.classId, 128) &&
+        data.approach in ['interval_nilai', 'rubrik', 'deskripsi_kriteria'] &&
+        data.thresholdScore is number &&
+        data.version is number &&
+        optStr(data, 'indicators', 2000) &&
+        optStr(data, 'rubricSummary', 2500) &&
+        optStr(data, 'interventionNote', 1000);
+    }
+
+    match /kktp_criteria/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidKktpCriterion(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidKktpCriterion(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['objectiveId', 'subjectId', 'classId', 'approach', 'thresholdScore', 'indicators', 'rubricSummary', 'interventionNote', 'version', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 25. Mastery Evaluations (Riwayat Evaluasi KKTP)
+    function isValidMasteryEvaluation(data) {
+      return data.keys().hasAll(['ownerId', 'kktpId', 'objectiveId', 'studentId', 'classId', 'score', 'thresholdUsed', 'masteryStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'kktpId', 'objectiveId', 'studentId', 'classId', 'score', 'thresholdUsed', 'masteryStatus', 'followUp', 'evaluatedDate', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.kktpId, 128) &&
+        strOk(data.objectiveId, 128) &&
+        strOk(data.studentId, 128) &&
+        strOk(data.classId, 128) &&
+        data.score is number &&
+        data.thresholdUsed is number &&
+        data.masteryStatus in ['tuntas', 'perlu_bimbingan', 'remedial', 'pengayaan'] &&
+        optStr(data, 'followUp', 600) &&
+        optStr(data, 'evaluatedDate', 20);
+    }
+
+    match /mastery_evaluations/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidMasteryEvaluation(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidMasteryEvaluation(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['kktpId', 'objectiveId', 'studentId', 'classId', 'score', 'thresholdUsed', 'masteryStatus', 'followUp', 'evaluatedDate', 'updatedAt']);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 26. Activity Logs (append-only audit log)
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['ownerId', 'actorEmail', 'module', 'action', 'detail', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'actorEmail', 'module', 'action', 'detail', 'createdAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.actorEmail, 200) &&
+        strOk(data.module, 80) &&
+        strOk(data.action, 120) &&
+        strOk(data.detail, 600);
+    }
+
+    match /activity_logs/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidActivityLog(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

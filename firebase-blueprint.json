@@ -1,0 +1,535 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil guru dan administrator sekolah (data pribadi terisolasi per pemilik).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 150 },
+        "email": { "type": "string", "maxLength": 200 },
+        "nip": { "type": "string", "maxLength": 50 },
+        "nuptk": { "type": "string", "maxLength": 50 },
+        "role": { "type": "string", "enum": ["admin", "guru"] },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "schoolId": { "type": "string", "maxLength": 128 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "School": {
+      "title": "School",
+      "description": "Data identitas sekolah.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 200 },
+        "npsn": { "type": "string", "maxLength": 30 },
+        "educationLevel": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 400 },
+        "city": { "type": "string", "maxLength": 120 },
+        "province": { "type": "string", "maxLength": 120 },
+        "principalName": { "type": "string", "maxLength": 150 },
+        "principalNip": { "type": "string", "maxLength": 50 },
+        "timezone": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "educationLevel", "timezone", "createdAt", "updatedAt"]
+    },
+    "AcademicYear": {
+      "title": "AcademicYear",
+      "description": "Tahun ajaran sekolah.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 40 },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "label", "startDate", "endDate", "isActive", "createdAt", "updatedAt"]
+    },
+    "Semester": {
+      "title": "Semester",
+      "description": "Semester akademik (Ganjil/Genap).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "effectiveWeeks": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "academicYearId", "name", "isActive", "createdAt", "updatedAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Mata pelajaran.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 30 },
+        "name": { "type": "string", "maxLength": 150 },
+        "groupName": { "type": "string", "maxLength": 80 },
+        "phase": { "type": "string", "maxLength": 20 },
+        "weeklyHours": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "name", "phase", "createdAt", "updatedAt"]
+    },
+    "SchoolClass": {
+      "title": "SchoolClass",
+      "description": "Rombongan belajar / Kelas.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 60 },
+        "gradeLevel": { "type": "string", "maxLength": 20 },
+        "phase": { "type": "string", "maxLength": 20 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "homeroomTeacher": { "type": "string", "maxLength": 150 },
+        "capacity": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "gradeLevel", "phase", "createdAt", "updatedAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Data master siswa.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "nis": { "type": "string", "maxLength": 40 },
+        "nisn": { "type": "string", "maxLength": 40 },
+        "fullName": { "type": "string", "maxLength": 150 },
+        "gender": { "type": "string", "enum": ["L", "P"] },
+        "classId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["aktif", "mutasi", "lulus"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "nis", "fullName", "gender", "classId", "status", "createdAt", "updatedAt"]
+    },
+    "CurriculumVersion": {
+      "title": "CurriculumVersion",
+      "description": "Versi kurikulum nasional.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "name": { "type": "string", "maxLength": 150 },
+        "effectiveYear": { "type": "string", "maxLength": 20 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "name", "isActive", "createdAt", "updatedAt"]
+    },
+    "LearningOutcome": {
+      "title": "LearningOutcome",
+      "description": "Capaian Pembelajaran (CP).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "curriculumVersionId": { "type": "string", "maxLength": 128 },
+        "phase": { "type": "string", "maxLength": 20 },
+        "element": { "type": "string", "maxLength": 150 },
+        "description": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["aktif", "arsip"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "code", "subjectId", "phase", "element", "description", "status", "createdAt", "updatedAt"]
+    },
+    "LearningObjective": {
+      "title": "LearningObjective",
+      "description": "Tujuan Pembelajaran (TP).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "cpId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 40 },
+        "phase": { "type": "string", "maxLength": 20 },
+        "gradeLevel": { "type": "string", "maxLength": 20 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "jpAllocation": { "type": "number" },
+        "sequenceOrder": { "type": "number" },
+        "status": { "type": "string", "enum": ["aktif", "arsip"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "cpId", "subjectId", "code", "phase", "gradeLevel", "description", "status", "createdAt", "updatedAt"]
+    },
+    "LearningPath": {
+      "title": "LearningPath",
+      "description": "Alur Tujuan Pembelajaran (ATP).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "phase": { "type": "string", "maxLength": 20 },
+        "gradeLevel": { "type": "string", "maxLength": 20 },
+        "title": { "type": "string", "maxLength": 200 },
+        "objectiveIds": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["draft", "aktif", "arsip"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subjectId", "phase", "gradeLevel", "title", "objectiveIds", "status", "createdAt", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "CalendarEvent",
+      "description": "Agenda Kalender Pendidikan (Kaldik).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "eventType": { "type": "string", "enum": ["efektif", "libur", "kegiatan", "ujian"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "isEffectiveDay": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "eventType", "startDate", "endDate", "isEffectiveDay", "createdAt", "updatedAt"]
+    },
+    "AnnualProgram": {
+      "title": "AnnualProgram",
+      "description": "Program Tahunan (Prota).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "totalJp": { "type": "number" },
+        "objectiveIds": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subjectId", "classId", "title", "totalJp", "objectiveIds", "createdAt", "updatedAt"]
+    },
+    "SemesterProgram": {
+      "title": "SemesterProgram",
+      "description": "Program Semester (Prosem).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "annualProgramId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "title": { "type": "string", "maxLength": 200 },
+        "allocations": { "type": "array" },
+        "totalJp": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subjectId", "classId", "semester", "title", "allocations", "totalJp", "createdAt", "updatedAt"]
+    },
+    "MediaFile": {
+      "title": "MediaFile",
+      "description": "Metadata bank media pembelajaran.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 80 },
+        "fileType": { "type": "string", "enum": ["PDF", "DOCX", "XLSX", "PPTX", "JPG", "PNG", "MP4", "LINK"] },
+        "url": { "type": "string", "maxLength": 1000 },
+        "fileName": { "type": "string", "maxLength": 240 },
+        "fileSizeKb": { "type": "number" },
+        "tags": { "type": "array" },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["aktif", "arsip"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "category", "fileType", "url", "status", "createdAt", "updatedAt"]
+    },
+    "LearningPlan": {
+      "title": "LearningPlan",
+      "description": "Rencana Pembelajaran Mendalam (Modul 9).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 220 },
+        "schoolName": { "type": "string", "maxLength": 200 },
+        "teacherName": { "type": "string", "maxLength": 150 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "phase": { "type": "string", "maxLength": 20 },
+        "timeAllocation": { "type": "string", "maxLength": 80 },
+        "cpId": { "type": "string", "maxLength": 128 },
+        "atpId": { "type": "string", "maxLength": 128 },
+        "objectiveIds": { "type": "array" },
+        "mediaIds": { "type": "array" },
+        "assessmentIds": { "type": "array" },
+        "studentCharacteristics": { "type": "string", "maxLength": 2000 },
+        "materialSummary": { "type": "string", "maxLength": 2000 },
+        "initialCompetency": { "type": "string", "maxLength": 2000 },
+        "learningNeeds": { "type": "string", "maxLength": 2000 },
+        "pedagogicalPractice": { "type": "string", "maxLength": 2000 },
+        "learningEnvironment": { "type": "string", "maxLength": 1500 },
+        "digitalTechnology": { "type": "string", "maxLength": 1500 },
+        "learningPartnership": { "type": "string", "maxLength": 1500 },
+        "expUnderstand": { "type": "string", "maxLength": 2000 },
+        "expApply": { "type": "string", "maxLength": 2000 },
+        "expReflect": { "type": "string", "maxLength": 2000 },
+        "activityOpening": { "type": "string", "maxLength": 2500 },
+        "activityCore": { "type": "string", "maxLength": 4000 },
+        "activityClosing": { "type": "string", "maxLength": 2000 },
+        "assessmentDiagnostic": { "type": "string", "maxLength": 1500 },
+        "assessmentFormative": { "type": "string", "maxLength": 1500 },
+        "assessmentSummative": { "type": "string", "maxLength": 1500 },
+        "references": { "type": "string", "maxLength": 1500 },
+        "teacherReflection": { "type": "string", "maxLength": 1500 },
+        "studentReflection": { "type": "string", "maxLength": 1500 },
+        "enrichment": { "type": "string", "maxLength": 1500 },
+        "remedial": { "type": "string", "maxLength": 1500 },
+        "revisionNumber": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "final", "arsip"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "subjectId", "classId", "phase", "semester", "status", "createdAt", "updatedAt"]
+    },
+    "TeachingSchedule": {
+      "title": "TeachingSchedule",
+      "description": "Jadwal Mengajar mingguan.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "teacherName": { "type": "string", "maxLength": 150 },
+        "dayOfWeek": { "type": "string", "enum": ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"] },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "room": { "type": "string", "maxLength": 80 },
+        "academicYearId": { "type": "string", "maxLength": 128 },
+        "semester": { "type": "string", "enum": ["Ganjil", "Genap"] },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subjectId", "classId", "dayOfWeek", "startTime", "endTime", "createdAt", "updatedAt"]
+    },
+    "TeachingSession": {
+      "title": "TeachingSession",
+      "description": "Pertemuan Aktual hasil jadwal mengajar.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "scheduleId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "learningPlanId": { "type": "string", "maxLength": 128 },
+        "sessionDate": { "type": "string", "maxLength": 20 },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "meetingNumber": { "type": "number" },
+        "topic": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["terjadwal", "terlaksana", "ditunda", "batal"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subjectId", "classId", "sessionDate", "status", "createdAt", "updatedAt"]
+    },
+    "TeachingJournal": {
+      "title": "TeachingJournal",
+      "description": "Jurnal Harian Guru.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "learningPlanId": { "type": "string", "maxLength": 128 },
+        "objectiveIds": { "type": "array" },
+        "journalDate": { "type": "string", "maxLength": 20 },
+        "material": { "type": "string", "maxLength": 1500 },
+        "activityOpening": { "type": "string", "maxLength": 1500 },
+        "activityCore": { "type": "string", "maxLength": 2500 },
+        "activityClosing": { "type": "string", "maxLength": 1500 },
+        "realizedMinutes": { "type": "number" },
+        "obstacles": { "type": "string", "maxLength": 1500 },
+        "reflection": { "type": "string", "maxLength": 1500 },
+        "followUp": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "subjectId", "classId", "journalDate", "material", "realizedMinutes", "createdAt", "updatedAt"]
+    },
+    "StudentAttendance": {
+      "title": "StudentAttendance",
+      "description": "Catatan Daftar Hadir Siswa per pertemuan.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "attendanceDate": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["hadir", "sakit", "izin", "alpa", "terlambat"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "classId", "subjectId", "studentId", "attendanceDate", "status", "createdAt", "updatedAt"]
+    },
+    "AssessmentInstrument": {
+      "title": "AssessmentInstrument",
+      "description": "Instrumen Asesmen lengkap dengan kisi-kisi, soal, rubrik, dan bobot.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 220 },
+        "type": { "type": "string", "enum": ["diagnostik", "formatif", "sumatif", "observasi", "proyek", "praktik", "portofolio"] },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "learningPlanId": { "type": "string", "maxLength": 128 },
+        "objectiveIds": { "type": "array" },
+        "assessmentDate": { "type": "string", "maxLength": 20 },
+        "weight": { "type": "number" },
+        "maxScore": { "type": "number" },
+        "blueprint": { "type": "string", "maxLength": 3000 },
+        "indicators": { "type": "string", "maxLength": 2500 },
+        "questions": { "type": "string", "maxLength": 4000 },
+        "rubric": { "type": "string", "maxLength": 3000 },
+        "status": { "type": "string", "enum": ["draft", "aktif", "selesai"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "type", "subjectId", "classId", "weight", "maxScore", "status", "createdAt", "updatedAt"]
+    },
+    "AssessmentResult": {
+      "title": "AssessmentResult",
+      "description": "Nilai hasil asesmen per siswa.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "instrumentId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "objectiveId": { "type": "string", "maxLength": 128 },
+        "score": { "type": "number" },
+        "feedback": { "type": "string", "maxLength": 800 },
+        "evaluatedAt": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "instrumentId", "subjectId", "classId", "studentId", "score", "createdAt", "updatedAt"]
+    },
+    "KktpCriterion": {
+      "title": "KktpCriterion",
+      "description": "Kriteria Ketercapaian Tujuan Pembelajaran (KKTP) fleksibel per TP.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "objectiveId": { "type": "string", "maxLength": 128 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "approach": { "type": "string", "enum": ["interval_nilai", "rubrik", "deskripsi_kriteria"] },
+        "thresholdScore": { "type": "number" },
+        "indicators": { "type": "string", "maxLength": 2000 },
+        "rubricSummary": { "type": "string", "maxLength": 2500 },
+        "interventionNote": { "type": "string", "maxLength": 1000 },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "objectiveId", "subjectId", "classId", "approach", "thresholdScore", "version", "createdAt", "updatedAt"]
+    },
+    "MasteryEvaluation": {
+      "title": "MasteryEvaluation",
+      "description": "Riwayat evaluasi ketercapaian KKTP per siswa dan TP.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "kktpId": { "type": "string", "maxLength": 128 },
+        "objectiveId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "score": { "type": "number" },
+        "thresholdUsed": { "type": "number" },
+        "masteryStatus": { "type": "string", "enum": ["tuntas", "perlu_bimbingan", "remedial", "pengayaan"] },
+        "followUp": { "type": "string", "maxLength": 600 },
+        "evaluatedDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "kktpId", "objectiveId", "studentId", "classId", "score", "thresholdUsed", "masteryStatus", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Log audit aktivitas penting sistem.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "module": { "type": "string", "maxLength": 80 },
+        "action": { "type": "string", "maxLength": 120 },
+        "detail": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "actorEmail", "module", "action", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/user_profiles/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Profil pengguna terisolasi." },
+    "/schools/{docId}": { "schema": { "$ref": "#/entities/School" }, "description": "Identitas sekolah." },
+    "/academic_years/{docId}": { "schema": { "$ref": "#/entities/AcademicYear" }, "description": "Tahun ajaran." },
+    "/semesters/{docId}": { "schema": { "$ref": "#/entities/Semester" }, "description": "Semester akademik." },
+    "/subjects/{docId}": { "schema": { "$ref": "#/entities/Subject" }, "description": "Mata pelajaran." },
+    "/classes/{docId}": { "schema": { "$ref": "#/entities/SchoolClass" }, "description": "Rombongan belajar." },
+    "/students/{docId}": { "schema": { "$ref": "#/entities/Student" }, "description": "Master siswa." },
+    "/curriculum_versions/{docId}": { "schema": { "$ref": "#/entities/CurriculumVersion" }, "description": "Versi kurikulum." },
+    "/learning_outcomes/{docId}": { "schema": { "$ref": "#/entities/LearningOutcome" }, "description": "CP." },
+    "/learning_objectives/{docId}": { "schema": { "$ref": "#/entities/LearningObjective" }, "description": "TP." },
+    "/learning_paths/{docId}": { "schema": { "$ref": "#/entities/LearningPath" }, "description": "ATP." },
+    "/calendar_events/{docId}": { "schema": { "$ref": "#/entities/CalendarEvent" }, "description": "Kaldik." },
+    "/annual_programs/{docId}": { "schema": { "$ref": "#/entities/AnnualProgram" }, "description": "Prota." },
+    "/semester_programs/{docId}": { "schema": { "$ref": "#/entities/SemesterProgram" }, "description": "Prosem." },
+    "/media_files/{docId}": { "schema": { "$ref": "#/entities/MediaFile" }, "description": "Bank Media Pembelajaran." },
+    "/learning_plans/{docId}": { "schema": { "$ref": "#/entities/LearningPlan" }, "description": "Rencana Pembelajaran Mendalam." },
+    "/teaching_schedules/{docId}": { "schema": { "$ref": "#/entities/TeachingSchedule" }, "description": "Jadwal Mengajar." },
+    "/teaching_sessions/{docId}": { "schema": { "$ref": "#/entities/TeachingSession" }, "description": "Pertemuan Aktual." },
+    "/teaching_journals/{docId}": { "schema": { "$ref": "#/entities/TeachingJournal" }, "description": "Jurnal Harian Guru." },
+    "/student_attendances/{docId}": { "schema": { "$ref": "#/entities/StudentAttendance" }, "description": "Daftar Hadir Siswa." },
+    "/assessment_instruments/{docId}": { "schema": { "$ref": "#/entities/AssessmentInstrument" }, "description": "Instrumen Asesmen." },
+    "/assessment_results/{docId}": { "schema": { "$ref": "#/entities/AssessmentResult" }, "description": "Hasil Asesmen Siswa." },
+    "/kktp_criteria/{docId}": { "schema": { "$ref": "#/entities/KktpCriterion" }, "description": "Kriteria KKTP." },
+    "/mastery_evaluations/{docId}": { "schema": { "$ref": "#/entities/MasteryEvaluation" }, "description": "Evaluasi Ketercapaian KKTP." },
+    "/activity_logs/{docId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Audit log aktivitas." }
+  }
+}
