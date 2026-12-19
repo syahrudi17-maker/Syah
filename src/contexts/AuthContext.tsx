@@ -1,7 +1,16 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { ADMIN_EMAIL, auth, db, googleProvider, testConnection } from '../lib/firebase.ts';
+import {
+  ADMIN_EMAIL,
+  auth,
+  clearDriveAccessToken,
+  db,
+  getDriveAccessToken,
+  googleProvider,
+  requestDriveAccessToken,
+  testConnection,
+} from '../lib/firebase.ts';
 import type { UserProfile } from '../types/index.ts';
 
 interface AuthContextValue {
@@ -10,7 +19,10 @@ interface AuthContextValue {
   authReady: boolean;
   isAdmin: boolean;
   authError: string | null;
-  signInWithGoogle: () => Promise<void>;
+  driveConnected: boolean;
+  connectDrive: () => Promise<string>;
+  resetDriveConnection: () => void;
+  signInWithGoogle: (intendedRole?: 'guru' | 'siswa') => Promise<void>;
   logout: () => Promise<void>;
   updateProfileData: (patch: Partial<Pick<UserProfile, 'displayName' | 'nip' | 'nuptk' | 'specialty' | 'phone'>>) => Promise<void>;
 }
@@ -22,6 +34,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [driveConnected, setDriveConnected] = useState<boolean>(() => Boolean(getDriveAccessToken()));
+  const pendingRoleRef = useRef<'guru' | 'siswa'>('guru');
 
   useEffect(() => {
     let active = true;
@@ -31,6 +45,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(nextUser);
       setAuthError(null);
       if (!nextUser) {
+        clearDriveAccessToken();
+        setDriveConnected(false);
         setProfile(null);
         setAuthReady(true);
         return;
@@ -46,8 +62,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!active) return;
 
       const emailLower = (nextUser.email || '').toLowerCase();
-      const defaultRole: 'admin' | 'guru' =
-        nextUser.emailVerified && emailLower === ADMIN_EMAIL.toLowerCase() ? 'admin' : 'guru';
+      const defaultRole: 'admin' | 'guru' | 'siswa' =
+        nextUser.emailVerified && emailLower === ADMIN_EMAIL.toLowerCase()
+          ? 'admin'
+          : pendingRoleRef.current === 'siswa'
+          ? 'siswa'
+          : 'guru';
 
       const fallbackProfile: UserProfile = {
         uid: nextUser.uid,
@@ -102,8 +122,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = async (intendedRole: 'guru' | 'siswa' = 'guru') => {
     setAuthError(null);
+    pendingRoleRef.current = intendedRole;
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
@@ -113,7 +134,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const connectDrive = async (): Promise<string> => {
+    const token = await requestDriveAccessToken();
+    setDriveConnected(true);
+    return token;
+  };
+
+  const resetDriveConnection = () => {
+    clearDriveAccessToken();
+    setDriveConnected(false);
+  };
+
   const logout = async () => {
+    clearDriveAccessToken();
+    setDriveConnected(false);
     await signOut(auth);
   };
 
@@ -162,7 +196,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, profile, authReady, isAdmin, authError, signInWithGoogle, logout, updateProfileData }}
+      value={{
+        user,
+        profile,
+        authReady,
+        isAdmin,
+        authError,
+        driveConnected,
+        connectDrive,
+        resetDriveConnection,
+        signInWithGoogle,
+        logout,
+        updateProfileData,
+      }}
     >
       {children}
     </AuthContext.Provider>

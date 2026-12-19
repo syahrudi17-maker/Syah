@@ -1,5 +1,6 @@
-import { useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Download, FileSpreadsheet, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 import {
   useAcademicYears,
   useActivityLogs,
@@ -12,6 +13,7 @@ import {
   useSubjects,
 } from '../../hooks/useSchoolData.ts';
 import { useToast } from '../../contexts/ToastContext.tsx';
+import { batchCreateStudents } from '../../services/firestoreService.ts';
 import {
   Button,
   ConfirmModal,
@@ -26,12 +28,18 @@ import {
   selectCls,
 } from '../../components/ui/Primitives.tsx';
 import { formatTimestampIndo } from '../../utils/format.ts';
+import {
+  downloadStudentTemplateExcel,
+  parseStudentExcel,
+  type ParsedStudentRow,
+} from '../../utils/excelImport.ts';
 
 type TabKey = 'sekolah' | 'tahun' | 'mapel' | 'kelas' | 'siswa' | 'kurikulum' | 'audit';
 
 export function MasterDataPage() {
   const [tab, setTab] = useState<TabKey>('sekolah');
   const { notify } = useToast();
+  const qc = useQueryClient();
 
   const schoolsQ = useSchools();
   const yearsQ = useAcademicYears();
@@ -55,6 +63,17 @@ export function MasterDataPage() {
   const [formKind, setFormKind] = useState<'sekolah' | 'tahun' | 'semester' | 'mapel' | 'kelas' | 'siswa' | 'kurikulum'>('sekolah');
   const [form, setForm] = useState<Record<string, string | number | boolean>>({});
   const [confirmDel, setConfirmDel] = useState<{ kind: string; id: string; label: string } | null>(null);
+
+  // Student filters & Excel import state
+  const [studentSearch, setStudentSearch] = useState('');
+  const [studentClassFilter, setStudentClassFilter] = useState('');
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importFallbackClassId, setImportFallbackClassId] = useState('');
+  const [importRows, setImportRows] = useState<ParsedStudentRow[]>([]);
+  const [importFileName, setImportFileName] = useState('');
+  const [parsingExcel, setParsingExcel] = useState(false);
+  const [importingStudents, setImportingStudents] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const openForm = (kind: typeof formKind, initial: Record<string, string | number | boolean> = {}, id: string | null = null) => {
     setFormKind(kind);
@@ -117,6 +136,88 @@ export function MasterDataPage() {
 
   const classMap = new Map((classesQ.data ?? []).map((c) => [c.id, c.name]));
   const yearMap = new Map((yearsQ.data ?? []).map((y) => [y.id, y.label]));
+
+  const filteredStudents = (studentsQ.data ?? [])
+    .filter((st) => {
+      if (studentClassFilter && st.classId !== studentClassFilter) return false;
+      const q = studentSearch.trim().toLowerCase();
+      if (!q) return true;
+      return (
+        st.fullName.toLowerCase().includes(q) ||
+        st.nis.toLowerCase().includes(q) ||
+        (st.nisn || '').toLowerCase().includes(q)
+      );
+    })
+    .sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+  const validImportRows = importRows.filter((r) => r.validation === 'valid');
+  const dupImportCount = importRows.filter((r) => r.validation === 'duplicate').length;
+  const errImportCount = importRows.filter((r) => r.validation === 'error').length;
+
+  const openImportModal = () => {
+    setImportRows([]);
+    setImportFileName('');
+    setImportFallbackClassId(classesQ.data?.[0]?.id ?? '');
+    setImportModalOpen(true);
+  };
+
+  const handleExcelFileChange = async (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      notify('Ukuran berkas maksimal 5 MB.', 'error');
+      return;
+    }
+    setParsingExcel(true);
+    setImportFileName(file.name);
+    try {
+      const parsed = await parseStudentExcel(
+        file,
+        classesQ.data ?? [],
+        studentsQ.data ?? [],
+        importFallbackClassId
+      );
+      setImportRows(parsed);
+      if (parsed.length === 0) {
+        notify('Tidak ditemukan baris data siswa pada berkas.', 'error');
+      }
+    } catch (err) {
+      setImportRows([]);
+      notify(err instanceof Error ? err.message : 'Gagal membaca berkas Excel.', 'error');
+    } finally {
+      setParsingExcel(false);
+    }
+  };
+
+  const handleConfirmImportStudents = async () => {
+    if (validImportRows.length === 0) {
+      notify('Tidak ada baris siswa valid untuk diimpor.', 'error');
+      return;
+    }
+    setImportingStudents(true);
+    try {
+      const written = await batchCreateStudents(
+        validImportRows.map((r) => ({
+          nis: r.nis,
+          nisn: r.nisn,
+          fullName: r.fullName,
+          gender: r.gender,
+          classId: r.classId,
+          status: r.status,
+          email: r.email,
+          notes: r.notes,
+        }))
+      );
+      await qc.invalidateQueries({ queryKey: ['students'] });
+      await qc.invalidateQueries({ queryKey: ['activity_logs'] });
+      notify(`Berhasil mengimpor ${written} data siswa${dupImportCount > 0 ? ` (${dupImportCount} duplikat dilewati)` : ''}.`);
+      setImportModalOpen(false);
+      setImportRows([]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal mengimpor data siswa.', 'error');
+    } finally {
+      setImportingStudents(false);
+    }
+  };
 
   const tabs: Array<{ key: TabKey; label: string }> = [
     { key: 'sekolah', label: 'Sekolah' },
@@ -323,33 +424,118 @@ export function MasterDataPage() {
       {/* Siswa */}
       {tab === 'siswa' && (
         <Panel className="overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-            <h2 className="text-sm font-semibold text-slate-900">Data Master Siswa</h2>
-            <Button size="sm" onClick={() => openForm('siswa', { nis: '', nisn: '', fullName: '', gender: 'L', classId: classesQ.data?.[0]?.id ?? '', status: 'aktif', notes: '' })}>
-              <Plus className="h-4 w-4" /> Tambah Siswa
-            </Button>
+          <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Data Master Siswa</h2>
+              <p className="text-xs text-slate-500 tabular-nums">
+                Menampilkan {filteredStudents.length} dari {studentsQ.data?.length ?? 0} siswa terdaftar
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => downloadStudentTemplateExcel(classesQ.data ?? [])}
+              >
+                <Download className="h-4 w-4" /> Template Excel
+              </Button>
+              <Button variant="secondary" size="sm" onClick={openImportModal}>
+                <Upload className="h-4 w-4" /> Impor Excel
+              </Button>
+              <Button
+                size="sm"
+                onClick={() =>
+                  openForm('siswa', {
+                    nis: '',
+                    nisn: '',
+                    fullName: '',
+                    gender: 'L',
+                    classId: studentClassFilter || classesQ.data?.[0]?.id || '',
+                    status: 'aktif',
+                    email: '',
+                    notes: '',
+                  })
+                }
+              >
+                <Plus className="h-4 w-4" /> Tambah Siswa
+              </Button>
+            </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/70 px-5 py-3">
+            <div className="relative min-w-[200px] flex-1 max-w-sm">
+              <Search className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-slate-400" />
+              <input
+                type="search"
+                placeholder="Cari nama siswa, NIS, atau NISN..."
+                value={studentSearch}
+                onChange={(e) => setStudentSearch(e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-white py-1.5 pr-3 pl-8 text-sm focus:border-blue-600 focus:outline-none"
+              />
+            </div>
+            <select
+              value={studentClassFilter}
+              onChange={(e) => setStudentClassFilter(e.target.value)}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm focus:border-blue-600 focus:outline-none"
+            >
+              <option value="">Semua Kelas</option>
+              {(classesQ.data ?? []).map((c) => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
-                <tr><th className="px-4 py-2.5">NIS / NISN</th><th className="px-4 py-2.5">Nama Lengkap</th><th className="px-4 py-2.5">L/P</th><th className="px-4 py-2.5">Kelas</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5 text-right">Aksi</th></tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {(studentsQ.data ?? []).map((st) => (
-                  <tr key={st.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5 font-mono text-xs tabular-nums">{st.nis}{st.nisn ? ` / ${st.nisn}` : ''}</td>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{st.fullName}</td>
-                    <td className="px-4 py-2.5">{st.gender}</td>
-                    <td className="px-4 py-2.5">{classMap.get(st.classId) ?? '-'}</td>
-                    <td className="px-4 py-2.5"><StatusText status={st.status} /></td>
-                    <td className="px-4 py-2.5 text-right">
-                      <button type="button" onClick={() => openForm('siswa', { nis: st.nis, nisn: st.nisn || '', fullName: st.fullName, gender: st.gender, classId: st.classId, status: st.status, notes: st.notes || '' }, st.id)} className="p-1 text-slate-500 hover:text-blue-700" aria-label="Edit"><Pencil className="h-4 w-4" /></button>
-                      <button type="button" onClick={() => setConfirmDel({ kind: 'siswa', id: st.id, label: st.fullName })} className="ml-1 p-1 text-slate-500 hover:text-rose-700" aria-label="Hapus"><Trash2 className="h-4 w-4" /></button>
-                    </td>
+            {filteredStudents.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  title="Belum ada data siswa yang cocok"
+                  description="Unduh template Excel, isi data siswa sesuai kelas terdaftar, lalu unggah menggunakan tombol Impor Excel atau tambah manual."
+                  action={
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => downloadStudentTemplateExcel(classesQ.data ?? [])}>
+                        <Download className="h-4 w-4" /> Unduh Template Excel
+                      </Button>
+                      <Button size="sm" onClick={openImportModal}>
+                        <Upload className="h-4 w-4" /> Impor Excel
+                      </Button>
+                    </div>
+                  }
+                />
+              </div>
+            ) : (
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
+                  <tr>
+                    <th className="px-4 py-2.5">No</th>
+                    <th className="px-4 py-2.5">NIS / NISN</th>
+                    <th className="px-4 py-2.5">Nama Lengkap</th>
+                    <th className="px-4 py-2.5">L/P</th>
+                    <th className="px-4 py-2.5">Kelas</th>
+                    <th className="px-4 py-2.5">Email Ujian</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5 text-right">Aksi</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filteredStudents.map((st, idx) => (
+                    <tr key={st.id} className="hover:bg-slate-50">
+                      <td className="px-4 py-2.5 font-mono text-xs tabular-nums text-slate-500">{idx + 1}</td>
+                      <td className="px-4 py-2.5 font-mono text-xs tabular-nums">{st.nis}{st.nisn ? ` / ${st.nisn}` : ''}</td>
+                      <td className="px-4 py-2.5 font-medium text-slate-900">{st.fullName}</td>
+                      <td className="px-4 py-2.5">{st.gender}</td>
+                      <td className="px-4 py-2.5">{classMap.get(st.classId) ?? '-'}</td>
+                      <td className="px-4 py-2.5 font-mono text-xs text-slate-600">{st.email || '-'}</td>
+                      <td className="px-4 py-2.5"><StatusText status={st.status} /></td>
+                      <td className="px-4 py-2.5 text-right">
+                        <button type="button" onClick={() => openForm('siswa', { nis: st.nis, nisn: st.nisn || '', fullName: st.fullName, gender: st.gender, classId: st.classId, status: st.status, email: st.email || '', notes: st.notes || '' }, st.id)} className="p-1 text-slate-500 hover:text-blue-700" aria-label="Edit"><Pencil className="h-4 w-4" /></button>
+                        <button type="button" onClick={() => setConfirmDel({ kind: 'siswa', id: st.id, label: st.fullName })} className="ml-1 p-1 text-slate-500 hover:text-rose-700" aria-label="Hapus"><Trash2 className="h-4 w-4" /></button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </Panel>
       )}
@@ -532,6 +718,15 @@ export function MasterDataPage() {
                   </select>
                 </Field>
               </div>
+              <Field label="Email Google Siswa (opsional)" hint="Digunakan untuk akses Portal Ujian Siswa bila dipilih sebagai peserta ujian.">
+                <input
+                  type="email"
+                  className={inputCls}
+                  placeholder="nama.siswa@belajar.id"
+                  value={String(form.email ?? '')}
+                  onChange={(e) => setForm({ ...form, email: e.target.value.toLowerCase() })}
+                />
+              </Field>
             </>
           )}
 
@@ -551,6 +746,137 @@ export function MasterDataPage() {
             <Button type="submit">Simpan</Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Student Excel Import Modal */}
+      <Modal
+        open={importModalOpen}
+        title="Impor Data Siswa dari Excel"
+        onClose={() => setImportModalOpen(false)}
+        wide
+      >
+        <div className="space-y-4">
+          <div className="flex flex-col gap-3 rounded-lg border border-blue-200 bg-blue-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <FileSpreadsheet className="mt-0.5 h-5 w-5 shrink-0 text-blue-700" />
+              <div className="text-xs text-slate-700">
+                <p className="font-semibold text-slate-900">Langkah 1 — Gunakan template resmi</p>
+                <p className="mt-0.5">
+                  Template memuat kolom NIS, NISN, Nama Lengkap, Jenis Kelamin (L/P), Nama Kelas, Status, serta daftar kelas terdaftar pada lembar petunjuk.
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => downloadStudentTemplateExcel(classesQ.data ?? [])}
+            >
+              <Download className="h-4 w-4" /> Unduh Template
+            </Button>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Kelas Default (opsional)" hint="Digunakan jika kolom Nama Kelas di Excel kosong.">
+              <select
+                className={selectCls}
+                value={importFallbackClassId}
+                onChange={(e) => setImportFallbackClassId(e.target.value)}
+              >
+                <option value="">Wajib cocok dari kolom Nama Kelas</option>
+                {(classesQ.data ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Langkah 2 — Pilih berkas Excel (.xlsx, .xls, .csv)" hint="Maksimal 5 MB.">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  void handleExcelFileChange(f);
+                  if (fileInputRef.current) fileInputRef.current.value = '';
+                }}
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700 file:mr-3 file:rounded file:border-0 file:bg-blue-700 file:px-3 file:py-1 file:text-xs file:font-medium file:text-white hover:file:bg-blue-800"
+              />
+            </Field>
+          </div>
+
+          {parsingExcel && <p className="text-xs text-slate-600">Membaca dan memvalidasi berkas...</p>}
+
+          {importRows.length > 0 && (
+            <>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-md border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs tabular-nums">
+                <span className="text-slate-600">Berkas: <strong className="text-slate-900">{importFileName}</strong></span>
+                <span className="text-emerald-700">Valid: <strong>{validImportRows.length}</strong></span>
+                <span className="text-amber-700">Duplikat (dilewati): <strong>{dupImportCount}</strong></span>
+                <span className="text-rose-700">Error: <strong>{errImportCount}</strong></span>
+              </div>
+
+              <div className="max-h-[45vh] overflow-auto rounded-md border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2">Baris</th>
+                      <th className="px-3 py-2">NIS</th>
+                      <th className="px-3 py-2">Nama Lengkap</th>
+                      <th className="px-3 py-2">L/P</th>
+                      <th className="px-3 py-2">Kelas</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Validasi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {importRows.map((r) => (
+                      <tr
+                        key={`${r.rowNumber}-${r.nis}`}
+                        className={
+                          r.validation === 'error'
+                            ? 'bg-rose-50/50'
+                            : r.validation === 'duplicate'
+                            ? 'bg-amber-50/40'
+                            : ''
+                        }
+                      >
+                        <td className="px-3 py-2 font-mono tabular-nums text-slate-500">{r.rowNumber}</td>
+                        <td className="px-3 py-2 font-mono tabular-nums">{r.nis || '-'}</td>
+                        <td className="px-3 py-2 font-medium text-slate-900">{r.fullName || '-'}</td>
+                        <td className="px-3 py-2">{r.gender}</td>
+                        <td className="px-3 py-2">{r.classLabel || '-'}</td>
+                        <td className="px-3 py-2 capitalize">{r.status}</td>
+                        <td
+                          className={`px-3 py-2 font-medium ${
+                            r.validation === 'valid'
+                              ? 'text-emerald-700'
+                              : r.validation === 'duplicate'
+                              ? 'text-amber-700'
+                              : 'text-rose-700'
+                          }`}
+                        >
+                          {r.message}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          <div className="flex justify-end gap-2 border-t border-slate-200 pt-4">
+            <Button variant="secondary" onClick={() => setImportModalOpen(false)}>Batal</Button>
+            <Button
+              disabled={importingStudents || validImportRows.length === 0}
+              onClick={() => void handleConfirmImportStudents()}
+            >
+              <Upload className="h-4 w-4" />
+              {importingStudents
+                ? 'Mengimpor...'
+                : `Impor ${validImportRows.length} Siswa`}
+            </Button>
+          </div>
+        </div>
       </Modal>
 
       <ConfirmModal

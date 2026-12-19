@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { AuthProvider, useAuth } from './contexts/AuthContext.tsx';
@@ -13,7 +13,10 @@ import { SchedulePage } from './pages/schedule/SchedulePage.tsx';
 import { JournalPage } from './pages/journal/JournalPage.tsx';
 import { AttendancePage } from './pages/attendance/AttendancePage.tsx';
 import { MediaPage } from './pages/media/MediaPage.tsx';
+import { DriveWorkspacePage } from './pages/drive/DriveWorkspacePage.tsx';
 import { AssessmentPage } from './pages/assessment/AssessmentPage.tsx';
+import { QuestionBankExamPage } from './pages/exam/QuestionBankExamPage.tsx';
+import { StudentExamPortalPage } from './pages/exam/StudentExamPortalPage.tsx';
 import { KktpPage } from './pages/kktp/KktpPage.tsx';
 import { ReportsPage } from './pages/reports/ReportsPage.tsx';
 import { MasterDataPage } from './pages/master/MasterDataPage.tsx';
@@ -29,7 +32,8 @@ const queryClient = new QueryClient({
 });
 
 function AppRoutes() {
-  const { user, authReady } = useAuth();
+  const { user, profile, isAdmin, authReady } = useAuth();
+  const location = useLocation();
 
   if (!authReady) {
     return (
@@ -39,8 +43,18 @@ function AppRoutes() {
     );
   }
 
+  // Dedicated Student Exam Portal route works independently for both signed-out and signed-in users
+  if (location.pathname.startsWith('/ujian-siswa')) {
+    return <StudentExamPortalPage />;
+  }
+
   if (!user) {
     return <LoginPage />;
+  }
+
+  // Enforce strict portal separation: users with 'siswa' role only access the Exam Portal
+  if (!isAdmin && profile?.role === 'siswa') {
+    return <Navigate to="/ujian-siswa" replace />;
   }
 
   return (
@@ -54,7 +68,9 @@ function AppRoutes() {
         <Route path="/jurnal" element={<JournalPage />} />
         <Route path="/presensi" element={<AttendancePage />} />
         <Route path="/media" element={<MediaPage />} />
+        <Route path="/drive" element={<DriveWorkspacePage />} />
         <Route path="/asesmen" element={<AssessmentPage />} />
+        <Route path="/ujian" element={<QuestionBankExamPage />} />
         <Route path="/kktp" element={<KktpPage />} />
         <Route path="/laporan" element={<ReportsPage />} />
         <Route path="/master" element={<MasterDataPage />} />

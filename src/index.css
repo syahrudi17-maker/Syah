@@ -32,8 +32,89 @@
   main {
     padding: 0 !important;
     margin: 0 !important;
+    max-width: none !important;
   }
   body {
     background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  .print-only-sheet {
+    position: static !important;
+    inset: auto !important;
+    width: 100% !important;
+    max-width: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  .print-page-break {
+    page-break-before: always;
+  }
+  @page {
+    size: A4 portrait;
+    margin: 14mm 15mm;
   }
 }
+
+.katex-display {
+  margin: 0.5rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.15rem 0;
+}
+
+.rpm-drive-template {
+  font-size: 0.85rem;
+  line-height: 1.5;
+  color: #0f172a;
+}
+
+.rpm-drive-template table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.65rem 0;
+}
+
+.rpm-drive-template th,
+.rpm-drive-template td {
+  border: 1px solid #94a3b8;
+  padding: 0.4rem 0.6rem;
+  vertical-align: top;
+  text-align: left;
+}
+
+.rpm-drive-template th {
+  background-color: #f1f5f9;
+  font-weight: 600;
+}
+
+.rpm-drive-template h1,
+.rpm-drive-template h2,
+.rpm-drive-template h3,
+.rpm-drive-template h4 {
+  color: #0f1f3a;
+  font-weight: 700;
+  margin-top: 0.85rem;
+  margin-bottom: 0.35rem;
+}
+
+.rpm-drive-template p {
+  margin: 0.3rem 0;
+}
+
+.rpm-drive-template ul,
+.rpm-drive-template ol {
+  margin: 0.3rem 0 0.3rem 1.25rem;
+}
+
+.rpm-drive-template ul {
+  list-style-type: disc;
+}
+
+.rpm-drive-template ol {
+  list-style-type: decimal;
+}
+

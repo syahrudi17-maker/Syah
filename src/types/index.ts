@@ -11,7 +11,7 @@ export interface UserProfile {
   email: string;
   nip?: string;
   nuptk?: string;
-  role: 'admin' | 'guru';
+  role: 'admin' | 'guru' | 'siswa';
   specialty?: string;
   phone?: string;
   schoolId?: string;
@@ -72,6 +72,7 @@ export interface Student extends BaseDoc {
   gender: 'L' | 'P';
   classId: string;
   status: 'aktif' | 'mutasi' | 'lulus';
+  email?: string;
   notes?: string;
 }
 
@@ -337,3 +338,170 @@ export interface ActivityLog {
   detail: string;
   createdAt?: unknown;
 }
+
+/* ============================================================================
+ * LKPD (Lembar Kerja Peserta Didik)
+ * ============================================================================ */
+
+export interface LkpdActivityItem {
+  title: string;
+  prompt: string;
+  answerLines: number;
+}
+
+export interface LkpdDocument extends BaseDoc {
+  title: string;
+  mediaId?: string;
+  mediaTitle?: string;
+  mediaUrl?: string;
+  subjectId?: string;
+  classId?: string;
+  phase?: string;
+  teacherName?: string;
+  schoolName?: string;
+  timeAllocation?: string;
+  learningObjectives: string;
+  instructions: string;
+  materialSummary: string;
+  activities: LkpdActivityItem[];
+  reflectionPrompt: string;
+  assessmentNote?: string;
+  status: 'draft' | 'final';
+}
+
+/* ============================================================================
+ * Bank Soal (5 Jenis + LaTeX)
+ * ============================================================================ */
+
+export type QuestionType =
+  | 'pilihan_ganda'
+  | 'pilihan_ganda_kompleks'
+  | 'isian_singkat'
+  | 'pilihan_kategori'
+  | 'menjodohkan';
+
+export interface QuestionOption {
+  key: string; // 'A' | 'B' | 'C' | 'D' | 'E'
+  text: string;
+}
+
+export interface CategoryStatement {
+  id: string;
+  text: string;
+  correctCategory: string;
+}
+
+export interface MatchingPair {
+  id: string;
+  premise: string;
+  response: string;
+}
+
+export interface MultipleChoicePayload {
+  options: QuestionOption[];
+  correctKey: string;
+}
+
+export interface ComplexChoicePayload {
+  options: QuestionOption[];
+  correctKeys: string[];
+}
+
+export interface ShortAnswerPayload {
+  acceptedAnswers: string[];
+  caseSensitive?: boolean;
+}
+
+export interface CategoryChoicePayload {
+  categories: string[];
+  statements: CategoryStatement[];
+}
+
+export interface MatchingPayload {
+  pairs: MatchingPair[];
+}
+
+export type QuestionPayload =
+  | MultipleChoicePayload
+  | ComplexChoicePayload
+  | ShortAnswerPayload
+  | CategoryChoicePayload
+  | MatchingPayload;
+
+export interface QuestionItem extends BaseDoc {
+  subjectId?: string;
+  objectiveId?: string;
+  topic?: string;
+  difficulty: 'mudah' | 'sedang' | 'sulit';
+  type: QuestionType;
+  stem: string;
+  points: number;
+  explanation?: string;
+  payloadJson: string;
+}
+
+/* ============================================================================
+ * Ujian Online & Portal Siswa
+ * ============================================================================ */
+
+export interface ExamSession extends BaseDoc {
+  title: string;
+  examCode: string;
+  subjectId?: string;
+  classId?: string;
+  durationMinutes: number;
+  startAt?: string;
+  endAt?: string;
+  instructions?: string;
+  status: 'draft' | 'aktif' | 'selesai';
+  shuffleQuestions: boolean;
+  showResultToStudent: boolean;
+  allowedEmails: string[];
+  allowedStudentCount: number;
+  questionCount: number;
+  totalPoints: number;
+}
+
+export interface ExamPaperItem extends BaseDoc {
+  examId: string;
+  sourceQuestionId?: string;
+  orderIndex: number;
+  type: QuestionType;
+  stem: string;
+  points: number;
+  publicPayloadJson: string;
+}
+
+export interface ExamParticipant extends BaseDoc {
+  examId: string;
+  studentId: string;
+  nis: string;
+  fullName: string;
+  className: string;
+  email: string;
+}
+
+export interface QuestionGradeDetail {
+  questionId: string;
+  earned: number;
+  maxPoints: number;
+  isCorrect: boolean;
+  correctSummary?: string;
+}
+
+export interface ExamAttempt extends BaseDoc {
+  examId: string;
+  examTitle: string;
+  examCode: string;
+  studentUid: string;
+  studentEmail: string;
+  studentName: string;
+  studentNis?: string;
+  answersJson: string;
+  submittedAt: string;
+  status: 'submitted' | 'graded';
+  score: number;
+  maxScore: number;
+  breakdownJson?: string;
+}
+

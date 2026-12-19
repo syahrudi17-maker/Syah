@@ -13,13 +13,17 @@ import type {
   AssessmentResult,
   CalendarEvent,
   CurriculumVersion,
+  ExamAttempt,
+  ExamSession,
   KktpCriterion,
   LearningObjective,
   LearningOutcome,
   LearningPath,
   LearningPlan,
+  LkpdDocument,
   MasteryEvaluation,
   MediaFile,
+  QuestionItem,
   School,
   SchoolClass,
   Semester,
@@ -33,11 +37,15 @@ import type {
 } from '../types/index.ts';
 import { useAuth } from '../contexts/AuthContext.tsx';
 
-export function useCollectionQuery<T extends { id: string }>(collectionName: string, enabled = true) {
+export function useCollectionQuery<T extends { id: string }>(
+  collectionName: string,
+  enabled = true,
+  maxItems = 250
+) {
   const { user, authReady } = useAuth();
   return useQuery<T[]>({
     queryKey: [collectionName, user?.uid],
-    queryFn: () => listDocs<T>(collectionName),
+    queryFn: () => listDocs<T>(collectionName, [], maxItems),
     enabled: authReady && Boolean(user) && enabled,
     staleTime: 30_000,
   });
@@ -48,7 +56,7 @@ export function useAcademicYears() { return useCollectionQuery<AcademicYear>('ac
 export function useSemesters() { return useCollectionQuery<Semester>('semesters'); }
 export function useSubjects() { return useCollectionQuery<Subject>('subjects'); }
 export function useClasses() { return useCollectionQuery<SchoolClass>('classes'); }
-export function useStudents() { return useCollectionQuery<Student>('students'); }
+export function useStudents() { return useCollectionQuery<Student>('students', true, 1000); }
 export function useCurriculumVersions() { return useCollectionQuery<CurriculumVersion>('curriculum_versions'); }
 export function useLearningOutcomes() { return useCollectionQuery<LearningOutcome>('learning_outcomes'); }
 export function useLearningObjectives() { return useCollectionQuery<LearningObjective>('learning_objectives'); }
@@ -56,16 +64,20 @@ export function useLearningPaths() { return useCollectionQuery<LearningPath>('le
 export function useCalendarEvents() { return useCollectionQuery<CalendarEvent>('calendar_events'); }
 export function useAnnualPrograms() { return useCollectionQuery<AnnualProgram>('annual_programs'); }
 export function useSemesterPrograms() { return useCollectionQuery<SemesterProgram>('semester_programs'); }
-export function useMediaFiles() { return useCollectionQuery<MediaFile>('media_files'); }
+export function useMediaFiles() { return useCollectionQuery<MediaFile>('media_files', true, 1000); }
 export function useLearningPlans() { return useCollectionQuery<LearningPlan>('learning_plans'); }
 export function useTeachingSchedules() { return useCollectionQuery<TeachingSchedule>('teaching_schedules'); }
 export function useTeachingSessions() { return useCollectionQuery<TeachingSession>('teaching_sessions'); }
 export function useTeachingJournals() { return useCollectionQuery<TeachingJournal>('teaching_journals'); }
-export function useStudentAttendances() { return useCollectionQuery<StudentAttendance>('student_attendances'); }
+export function useStudentAttendances() { return useCollectionQuery<StudentAttendance>('student_attendances', true, 1000); }
 export function useAssessmentInstruments() { return useCollectionQuery<AssessmentInstrument>('assessment_instruments'); }
-export function useAssessmentResults() { return useCollectionQuery<AssessmentResult>('assessment_results'); }
+export function useAssessmentResults() { return useCollectionQuery<AssessmentResult>('assessment_results', true, 1000); }
 export function useKktpCriteria() { return useCollectionQuery<KktpCriterion>('kktp_criteria'); }
 export function useMasteryEvaluations() { return useCollectionQuery<MasteryEvaluation>('mastery_evaluations'); }
+export function useLkpdDocuments() { return useCollectionQuery<LkpdDocument>('lkpd_documents', true, 500); }
+export function useQuestions() { return useCollectionQuery<QuestionItem>('questions', true, 1000); }
+export function useExamSessions() { return useCollectionQuery<ExamSession>('exam_sessions', true, 200); }
+export function useExamAttempts() { return useCollectionQuery<ExamAttempt>('exam_attempts', true, 1000); }
 
 export function useActivityLogs() {
   const { user, authReady } = useAuth();

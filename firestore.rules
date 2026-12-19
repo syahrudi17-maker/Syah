@@ -28,12 +28,25 @@ service cloud.firestore {
       return isSignedIn() && request.auth.token.get('email_verified', false) == true;
     }
 
+    function currentEmailLower() {
+      return (request.auth.token.get('email', '') is string)
+        ? request.auth.token.get('email', '').lower()
+        : '';
+    }
+
     function isAdmin() {
       return isVerified() && (
-        (request.auth.token.get('email', '') is string &&
-          request.auth.token.get('email', '').lower() == 'syahrudi17@guru.sma.belajar.id') ||
+        currentEmailLower() == 'syahrudi17@guru.sma.belajar.id' ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function isAllowedOnExam(examData) {
+      return isVerified() &&
+        examData.status == 'aktif' &&
+        examData.allowedEmails is list &&
+        currentEmailLower().size() > 0 &&
+        currentEmailLower() in examData.allowedEmails;
     }
 
     function isOwner(uid) {
@@ -94,7 +107,7 @@ service cloud.firestore {
         isValidId(data.uid) &&
         strOk(data.displayName, 150) &&
         strOk(data.email, 200) &&
-        data.role in ['admin', 'guru'] &&
+        data.role in ['admin', 'guru', 'siswa'] &&
         optStr(data, 'nip', 50) &&
         optStr(data, 'nuptk', 50) &&
         optStr(data, 'specialty', 120) &&
@@ -110,7 +123,7 @@ service cloud.firestore {
         incoming().uid == userId &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time &&
-        (incoming().role == 'guru' || isAdmin());
+        (incoming().role in ['guru', 'siswa'] || isAdmin());
       allow update: if isValidId(userId) && isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
         incoming().createdAt == existing().createdAt &&
@@ -241,7 +254,7 @@ service cloud.firestore {
     // 8. Students (PII isolated per teacher/admin)
     function isValidStudent(data) {
       return data.keys().hasAll(['ownerId', 'nis', 'fullName', 'gender', 'classId', 'status', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'nis', 'nisn', 'fullName', 'gender', 'classId', 'status', 'notes', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'nis', 'nisn', 'fullName', 'gender', 'classId', 'status', 'email', 'notes', 'createdAt', 'updatedAt']) &&
         isValidId(data.ownerId) &&
         strOk(data.nis, 40) &&
         strOk(data.fullName, 150) &&
@@ -249,6 +262,7 @@ service cloud.firestore {
         strOk(data.classId, 128) &&
         data.status in ['aktif', 'mutasi', 'lulus'] &&
         optStr(data, 'nisn', 40) &&
+        optStr(data, 'email', 200) &&
         optStr(data, 'notes', 400);
     }
 
@@ -258,7 +272,7 @@ service cloud.firestore {
       allow create: if isValidId(docId) && isVerified() && isValidStudent(incoming()) && hasCreateBase(incoming());
       allow update: if isValidId(docId) && isVerified() && isValidStudent(incoming()) && hasUpdateBase(incoming()) &&
         (ownsResource() || isAdmin()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nisn', 'fullName', 'gender', 'classId', 'status', 'notes', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'nisn', 'fullName', 'gender', 'classId', 'status', 'email', 'notes', 'updatedAt']);
       allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
     }
 
@@ -487,31 +501,31 @@ service cloud.firestore {
         optStr(data, 'timeAllocation', 80) &&
         optStr(data, 'cpId', 128) &&
         optStr(data, 'atpId', 128) &&
-        optStrList(data, 'objectiveIds', 40) &&
-        optStrList(data, 'mediaIds', 40) &&
-        optStrList(data, 'assessmentIds', 40) &&
-        optStr(data, 'studentCharacteristics', 2000) &&
-        optStr(data, 'materialSummary', 2000) &&
-        optStr(data, 'initialCompetency', 2000) &&
-        optStr(data, 'learningNeeds', 2000) &&
-        optStr(data, 'pedagogicalPractice', 2000) &&
-        optStr(data, 'learningEnvironment', 1500) &&
-        optStr(data, 'digitalTechnology', 1500) &&
-        optStr(data, 'learningPartnership', 1500) &&
-        optStr(data, 'expUnderstand', 2000) &&
-        optStr(data, 'expApply', 2000) &&
-        optStr(data, 'expReflect', 2000) &&
-        optStr(data, 'activityOpening', 2500) &&
-        optStr(data, 'activityCore', 4000) &&
-        optStr(data, 'activityClosing', 2000) &&
-        optStr(data, 'assessmentDiagnostic', 1500) &&
-        optStr(data, 'assessmentFormative', 1500) &&
-        optStr(data, 'assessmentSummative', 1500) &&
-        optStr(data, 'references', 1500) &&
-        optStr(data, 'teacherReflection', 1500) &&
-        optStr(data, 'studentReflection', 1500) &&
-        optStr(data, 'enrichment', 1500) &&
-        optStr(data, 'remedial', 1500) &&
+        optStrList(data, 'objectiveIds', 80) &&
+        optStrList(data, 'mediaIds', 80) &&
+        optStrList(data, 'assessmentIds', 80) &&
+        optStr(data, 'studentCharacteristics', 6000) &&
+        optStr(data, 'materialSummary', 10000) &&
+        optStr(data, 'initialCompetency', 6000) &&
+        optStr(data, 'learningNeeds', 6000) &&
+        optStr(data, 'pedagogicalPractice', 6000) &&
+        optStr(data, 'learningEnvironment', 4000) &&
+        optStr(data, 'digitalTechnology', 4000) &&
+        optStr(data, 'learningPartnership', 4000) &&
+        optStr(data, 'expUnderstand', 6000) &&
+        optStr(data, 'expApply', 6000) &&
+        optStr(data, 'expReflect', 6000) &&
+        optStr(data, 'activityOpening', 6000) &&
+        optStr(data, 'activityCore', 20000) &&
+        optStr(data, 'activityClosing', 5000) &&
+        optStr(data, 'assessmentDiagnostic', 4000) &&
+        optStr(data, 'assessmentFormative', 4000) &&
+        optStr(data, 'assessmentSummative', 4000) &&
+        optStr(data, 'references', 4000) &&
+        optStr(data, 'teacherReflection', 4000) &&
+        optStr(data, 'studentReflection', 4000) &&
+        optStr(data, 'enrichment', 4000) &&
+        optStr(data, 'remedial', 4000) &&
         optNum(data, 'revisionNumber');
     }
 
@@ -771,6 +785,276 @@ service cloud.firestore {
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // 27. LKPD Documents (auto-generated from Media Pembelajaran)
+    function isValidLkpdDocument(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'learningObjectives', 'instructions', 'materialSummary', 'activities', 'reflectionPrompt', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'mediaId', 'mediaTitle', 'mediaUrl', 'subjectId', 'classId',
+          'phase', 'teacherName', 'schoolName', 'timeAllocation', 'learningObjectives',
+          'instructions', 'materialSummary', 'activities', 'reflectionPrompt', 'assessmentNote',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        strOk(data.title, 220) &&
+        optStr(data, 'mediaId', 128) &&
+        optStr(data, 'mediaTitle', 220) &&
+        optStr(data, 'mediaUrl', 1000) &&
+        optStr(data, 'subjectId', 128) &&
+        optStr(data, 'classId', 128) &&
+        optStr(data, 'phase', 20) &&
+        optStr(data, 'teacherName', 150) &&
+        optStr(data, 'schoolName', 200) &&
+        optStr(data, 'timeAllocation', 80) &&
+        strOk(data.learningObjectives, 3000) &&
+        strOk(data.instructions, 2500) &&
+        strOk(data.materialSummary, 5000) &&
+        data.activities is list && data.activities.size() <= 20 &&
+        strOk(data.reflectionPrompt, 2000) &&
+        optStr(data, 'assessmentNote', 1500) &&
+        data.status in ['draft', 'final'];
+    }
+
+    match /lkpd_documents/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidLkpdDocument(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidLkpdDocument(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'mediaId', 'mediaTitle', 'mediaUrl', 'subjectId', 'classId',
+          'phase', 'teacherName', 'schoolName', 'timeAllocation', 'learningObjectives',
+          'instructions', 'materialSummary', 'activities', 'reflectionPrompt', 'assessmentNote',
+          'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 28. Bank Soal (5 Question Types + LaTeX, answer keys strictly private to owner/admin)
+    function isValidQuestionItem(data) {
+      return data.keys().hasAll(['ownerId', 'difficulty', 'type', 'stem', 'points', 'payloadJson', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'ownerId', 'subjectId', 'objectiveId', 'topic', 'difficulty', 'type',
+          'stem', 'points', 'explanation', 'payloadJson', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        optStr(data, 'subjectId', 128) &&
+        optStr(data, 'objectiveId', 128) &&
+        optStr(data, 'topic', 150) &&
+        data.difficulty in ['mudah', 'sedang', 'sulit'] &&
+        data.type in ['pilihan_ganda', 'pilihan_ganda_kompleks', 'isian_singkat', 'pilihan_kategori', 'menjodohkan'] &&
+        strOk(data.stem, 4000) &&
+        data.points is number && data.points >= 0 && data.points <= 1000 &&
+        optStr(data, 'explanation', 2000) &&
+        strOk(data.payloadJson, 8000);
+    }
+
+    match /questions/{docId} {
+      allow get: if isValidId(docId) && (ownsResource() || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isValidId(docId) && isVerified() && isValidQuestionItem(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(docId) && isVerified() && isValidQuestionItem(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'subjectId', 'objectiveId', 'topic', 'difficulty', 'type',
+          'stem', 'points', 'explanation', 'payloadJson', 'updatedAt'
+        ]);
+      allow delete: if isValidId(docId) && (ownsResource() || isAdmin());
+    }
+
+    // 29. Exam Sessions (strict allowlist enforcement for student access)
+    function isValidExamSession(data) {
+      return data.keys().hasAll([
+          'ownerId', 'title', 'examCode', 'durationMinutes', 'status',
+          'shuffleQuestions', 'showResultToStudent', 'allowedEmails',
+          'allowedStudentCount', 'questionCount', 'totalPoints', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'title', 'examCode', 'subjectId', 'classId', 'durationMinutes',
+          'startAt', 'endAt', 'instructions', 'status', 'shuffleQuestions',
+          'showResultToStudent', 'allowedEmails', 'allowedStudentCount',
+          'questionCount', 'totalPoints', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        strOk(data.title, 200) &&
+        strOk(data.examCode, 20) &&
+        optStr(data, 'subjectId', 128) &&
+        optStr(data, 'classId', 128) &&
+        data.durationMinutes is number && data.durationMinutes >= 5 && data.durationMinutes <= 600 &&
+        optStr(data, 'startAt', 40) &&
+        optStr(data, 'endAt', 40) &&
+        optStr(data, 'instructions', 2000) &&
+        data.status in ['draft', 'aktif', 'selesai'] &&
+        data.shuffleQuestions is bool &&
+        data.showResultToStudent is bool &&
+        optStrList(data, 'allowedEmails', 200) &&
+        data.allowedStudentCount is number && data.allowedStudentCount >= 0 && data.allowedStudentCount <= 200 &&
+        data.questionCount is number && data.questionCount >= 0 && data.questionCount <= 200 &&
+        data.totalPoints is number && data.totalPoints >= 0;
+    }
+
+    function isValidExamPaperItem(data) {
+      return data.keys().hasAll(['ownerId', 'examId', 'orderIndex', 'type', 'stem', 'points', 'publicPayloadJson', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'examId', 'sourceQuestionId', 'orderIndex', 'type', 'stem', 'points', 'publicPayloadJson', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.examId, 128) &&
+        optStr(data, 'sourceQuestionId', 128) &&
+        data.orderIndex is number &&
+        data.type in ['pilihan_ganda', 'pilihan_ganda_kompleks', 'isian_singkat', 'pilihan_kategori', 'menjodohkan'] &&
+        strOk(data.stem, 4000) &&
+        data.points is number && data.points >= 0 &&
+        strOk(data.publicPayloadJson, 8000);
+    }
+
+    function isValidExamParticipant(data) {
+      return data.keys().hasAll(['ownerId', 'examId', 'studentId', 'nis', 'fullName', 'className', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'examId', 'studentId', 'nis', 'fullName', 'className', 'email', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        strOk(data.examId, 128) &&
+        strOk(data.studentId, 128) &&
+        strOk(data.nis, 40) &&
+        strOk(data.fullName, 150) &&
+        strOk(data.className, 60) &&
+        strOk(data.email, 200);
+    }
+
+    match /exam_sessions/{examId} {
+      allow get: if isValidId(examId) && (ownsResource() || isAdmin() || isAllowedOnExam(existing()));
+      allow list: if isVerified() && (
+        resource.data.ownerId == request.auth.uid ||
+        isAdmin() ||
+        isAllowedOnExam(resource.data)
+      );
+      allow create: if isValidId(examId) && isVerified() && isValidExamSession(incoming()) && hasCreateBase(incoming());
+      allow update: if isValidId(examId) && isVerified() && isValidExamSession(incoming()) && hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'examCode', 'subjectId', 'classId', 'durationMinutes',
+          'startAt', 'endAt', 'instructions', 'status', 'shuffleQuestions',
+          'showResultToStudent', 'allowedEmails', 'allowedStudentCount',
+          'questionCount', 'totalPoints', 'updatedAt'
+        ]);
+      allow delete: if isValidId(examId) && (ownsResource() || isAdmin());
+
+      match /paper/{itemId} {
+        allow get: if isValidId(examId) && isValidId(itemId) && (
+          isAdmin() ||
+          (isVerified() && get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid) ||
+          isAllowedOnExam(get(/databases/$(database)/documents/exam_sessions/$(examId)).data)
+        );
+        allow list: if isValidId(examId) && (
+          isAdmin() ||
+          (isVerified() && get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid) ||
+          isAllowedOnExam(get(/databases/$(database)/documents/exam_sessions/$(examId)).data)
+        );
+        allow create: if isValidId(examId) && isValidId(itemId) && isVerified() &&
+          isValidExamPaperItem(incoming()) &&
+          incoming().examId == examId &&
+          hasCreateBase(incoming()) &&
+          (isAdmin() || get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid);
+        allow update: if isValidId(examId) && isValidId(itemId) && isVerified() &&
+          isValidExamPaperItem(incoming()) &&
+          incoming().examId == examId &&
+          hasUpdateBase(incoming()) &&
+          (isAdmin() || get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'sourceQuestionId', 'orderIndex', 'type', 'stem', 'points', 'publicPayloadJson', 'updatedAt'
+          ]);
+        allow delete: if isValidId(examId) && isValidId(itemId) && (
+          isAdmin() ||
+          (isVerified() && get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid)
+        );
+      }
+
+      match /participants/{participantId} {
+        allow get: if isValidId(examId) && isValidId(participantId) && (
+          isAdmin() ||
+          (isVerified() && get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid) ||
+          (isVerified() && existing().email == currentEmailLower())
+        );
+        allow list: if isValidId(examId) && (
+          isAdmin() ||
+          (isVerified() && get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid) ||
+          (isVerified() && resource.data.email == currentEmailLower())
+        );
+        allow create: if isValidId(examId) && isValidId(participantId) && isVerified() &&
+          isValidExamParticipant(incoming()) &&
+          incoming().examId == examId &&
+          hasCreateBase(incoming()) &&
+          (isAdmin() || get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid);
+        allow update: if isValidId(examId) && isValidId(participantId) && isVerified() &&
+          isValidExamParticipant(incoming()) &&
+          incoming().examId == examId &&
+          hasUpdateBase(incoming()) &&
+          (isAdmin() || get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['nis', 'fullName', 'className', 'email', 'updatedAt']);
+        allow delete: if isValidId(examId) && isValidId(participantId) && (
+          isAdmin() ||
+          (isVerified() && get(/databases/$(database)/documents/exam_sessions/$(examId)).data.ownerId == request.auth.uid)
+        );
+      }
+    }
+
+    // 30. Exam Attempts (student submits once; teacher/admin grades)
+    function isValidExamAttempt(data) {
+      return data.keys().hasAll([
+          'ownerId', 'examId', 'examTitle', 'examCode', 'studentUid', 'studentEmail',
+          'studentName', 'answersJson', 'submittedAt', 'status', 'score', 'maxScore',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId', 'examId', 'examTitle', 'examCode', 'studentUid', 'studentEmail',
+          'studentName', 'studentNis', 'answersJson', 'submittedAt', 'status', 'score',
+          'maxScore', 'breakdownJson', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ownerId) &&
+        strOk(data.examId, 128) &&
+        strOk(data.examTitle, 200) &&
+        strOk(data.examCode, 20) &&
+        isValidId(data.studentUid) &&
+        strOk(data.studentEmail, 200) &&
+        strOk(data.studentName, 150) &&
+        optStr(data, 'studentNis', 40) &&
+        strOk(data.answersJson, 25000) &&
+        strOk(data.submittedAt, 40) &&
+        data.status in ['submitted', 'graded'] &&
+        data.score is number && data.score >= 0 &&
+        data.maxScore is number && data.maxScore >= 0 &&
+        optStr(data, 'breakdownJson', 15000);
+    }
+
+    match /exam_attempts/{attemptId} {
+      allow get: if isValidId(attemptId) && (
+        ownsResource() ||
+        isAdmin() ||
+        (isVerified() && existing().studentUid == request.auth.uid)
+      );
+      allow list: if isVerified() && (
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.studentUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(attemptId) && isVerified() &&
+        isValidExamAttempt(incoming()) &&
+        attemptId == incoming().examId + '__' + request.auth.uid &&
+        incoming().studentUid == request.auth.uid &&
+        incoming().studentEmail == currentEmailLower() &&
+        incoming().status == 'submitted' &&
+        incoming().score == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/exam_sessions/$(incoming().examId)) &&
+        incoming().ownerId == get(/databases/$(database)/documents/exam_sessions/$(incoming().examId)).data.ownerId &&
+        isAllowedOnExam(get(/databases/$(database)/documents/exam_sessions/$(incoming().examId)).data);
+      allow update: if isValidId(attemptId) && isVerified() &&
+        isValidExamAttempt(incoming()) &&
+        hasUpdateBase(incoming()) &&
+        (ownsResource() || isAdmin()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'score', 'maxScore', 'breakdownJson', 'updatedAt'
+        ]);
+      allow delete: if isValidId(attemptId) && (ownsResource() || isAdmin());
     }
   }
 }

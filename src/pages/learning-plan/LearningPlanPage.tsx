@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Copy, Download, Eye, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { ArrowUpDown, Copy, Download, Eye, HardDrive, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import {
   useAcademicYears,
   useAssessmentInstruments,
@@ -30,6 +30,15 @@ import {
   textareaCls,
 } from '../../components/ui/Primitives.tsx';
 import { exportDocumentAsDoc, exportToPdf } from '../../utils/export.ts';
+import { RpmFromDriveModal } from '../../components/RpmFromDriveModal.tsx';
+import { LearningPlanIoModal } from '../../components/LearningPlanIoModal.tsx';
+import {
+  applyPlanToDriveTemplateHtml,
+  exportHtmlAsWordDoc,
+  loadSavedRpmTemplate,
+  type ParsedRpmFields,
+  type SavedRpmDriveTemplate,
+} from '../../utils/rpmDriveTemplate.ts';
 import type { LearningPlan } from '../../types/index.ts';
 
 export function LearningPlanPage() {
@@ -51,6 +60,11 @@ export function LearningPlanPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [previewPlan, setPreviewPlan] = useState<LearningPlan | null>(null);
+  const [previewMode, setPreviewMode] = useState<'standar' | 'drive'>('standar');
+  const [activeTemplate, setActiveTemplate] = useState<SavedRpmDriveTemplate | null>(() => loadSavedRpmTemplate());
+  const [driveModalOpen, setDriveModalOpen] = useState(false);
+  const [driveModalMode, setDriveModalMode] = useState<'generate' | 'template'>('generate');
+  const [ioModalOpen, setIoModalOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Record<string, unknown>>({});
   const [confirmDel, setConfirmDel] = useState<LearningPlan | null>(null);
@@ -196,12 +210,85 @@ export function LearningPlanPage() {
     setForm({ ...form, [key]: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] });
   };
 
+  const handleGeneratedFromDrive = (fields: ParsedRpmFields, sourceFileName: string) => {
+    setEditId(null);
+    setForm({
+      ...fields,
+      academicYearId: yearsQ.data?.find((y) => y.isActive)?.id || yearsQ.data?.[0]?.id || '',
+      mediaIds: [],
+      assessmentIds: [],
+      revisionNumber: 1,
+      status: 'draft',
+    });
+    setModalOpen(true);
+    notify(`RPM berhasil digenerate dari "${sourceFileName}". Periksa kembali isian lalu klik Simpan Rencana.`);
+  };
+
+  const openPreview = (plan: LearningPlan) => {
+    setPreviewPlan(plan);
+    setPreviewMode(activeTemplate ? 'drive' : 'standar');
+  };
+
+  const renderedDriveTemplateHtml = useMemo(() => {
+    if (!previewPlan || !activeTemplate) return '';
+    const cp = cpMap.get(previewPlan.cpId || '');
+    const cpText = cp ? `${cp.code} (${cp.element}): ${cp.description}` : '-';
+    const tpText =
+      (previewPlan.objectiveIds ?? [])
+        .map((id) => {
+          const tp = tpMap.get(id);
+          return tp ? `${tp.code}: ${tp.description}` : id;
+        })
+        .join('\n') || '-';
+    const atpTitle = (atpQ.data ?? []).find((a) => a.id === previewPlan.atpId)?.title || '-';
+
+    return applyPlanToDriveTemplateHtml(activeTemplate.sanitizedHtml, previewPlan, {
+      subjectName: subjectMap.get(previewPlan.subjectId) ?? '-',
+      className: classMap.get(previewPlan.classId) ?? '-',
+      cpText,
+      tpText,
+      atpTitle,
+    });
+  }, [previewPlan, activeTemplate, cpQ.data, tpQ.data, atpQ.data, subjectsQ.data, classesQ.data]);
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="Rencana Pembelajaran Mendalam"
-        subtitle="Pusat perencanaan terstruktur (A–H) yang terintegrasi otomatis dengan CP/TP/ATP, Media, dan Instrumen Asesmen."
-        actions={<Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" /> Susun Rencana</Button>}
+        subtitle="Pusat perencanaan terstruktur (A–H) yang dapat digenerate langsung dari Google Drive serta memakai format template asli file Drive Anda."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setDriveModalMode('template');
+                setDriveModalOpen(true);
+              }}
+            >
+              <HardDrive className="h-4 w-4" />
+              {activeTemplate ? `Template: ${activeTemplate.fileName.slice(0, 20)}${activeTemplate.fileName.length > 20 ? '…' : ''}` : 'Atur Template Drive'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setIoModalOpen(true)}
+            >
+              <ArrowUpDown className="h-4 w-4" /> Impor / Ekspor
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setDriveModalMode('generate');
+                setDriveModalOpen(true);
+              }}
+            >
+              <HardDrive className="h-4 w-4" /> Generate dari Drive
+            </Button>
+            <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" /> Susun Rencana</Button>
+          </div>
+        }
       />
 
       {plansQ.isLoading ? (
@@ -209,8 +296,25 @@ export function LearningPlanPage() {
       ) : (plansQ.data?.length ?? 0) === 0 ? (
         <EmptyState
           title="Belum ada Rencana Pembelajaran Mendalam"
-          description="Buat dokumen rencana pembelajaran pertama Anda dengan data identitas sekolah, guru, CP, dan TP yang terisi otomatis."
-          action={<Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" /> Susun Rencana</Button>}
+          description="Unduh template Excel/Word, impor dokumen, generate dari Google Drive, atau buat rencana pembelajaran pertama secara manual."
+          action={
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setIoModalOpen(true)}>
+                <ArrowUpDown className="h-4 w-4" /> Impor / Template
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setDriveModalMode('generate');
+                  setDriveModalOpen(true);
+                }}
+              >
+                <HardDrive className="h-4 w-4" /> Generate dari Drive
+              </Button>
+              <Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" /> Susun Rencana</Button>
+            </div>
+          }
         />
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
@@ -235,7 +339,7 @@ export function LearningPlanPage() {
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
                 <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => setPreviewPlan(plan)} className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"><Eye className="h-3.5 w-3.5" /> Pratinjau</button>
+                  <button type="button" onClick={() => openPreview(plan)} className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline"><Eye className="h-3.5 w-3.5" /> Pratinjau</button>
                   <span className="text-slate-300">·</span>
                   <button type="button" onClick={() => handleExportPdf(plan)} className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"><Download className="h-3.5 w-3.5" /> PDF</button>
                   <span className="text-slate-300">·</span>
@@ -416,28 +520,145 @@ export function LearningPlanPage() {
       {/* Preview Modal */}
       <Modal open={Boolean(previewPlan)} title={previewPlan?.title ?? 'Pratinjau Dokumen'} onClose={() => setPreviewPlan(null)} wide>
         {previewPlan && (
-          <div className="max-h-[75vh] space-y-4 overflow-y-auto text-sm">
-            <div className="grid gap-2 rounded-md border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 text-xs">
-              <div><span className="text-slate-500">Sekolah:</span> <strong>{previewPlan.schoolName || '-'}</strong></div>
-              <div><span className="text-slate-500">Guru:</span> <strong>{previewPlan.teacherName || '-'}</strong></div>
-              <div><span className="text-slate-500">Mapel:</span> <strong>{subjectMap.get(previewPlan.subjectId) ?? '-'}</strong></div>
-              <div><span className="text-slate-500">Kelas / Fase:</span> <strong>{classMap.get(previewPlan.classId) ?? '-'} / Fase {previewPlan.phase}</strong></div>
-              <div><span className="text-slate-500">Semester:</span> <strong>{previewPlan.semester}</strong></div>
-              <div><span className="text-slate-500">Alokasi Waktu:</span> <strong>{previewPlan.timeAllocation || '-'}</strong></div>
+          <div className="space-y-4 text-sm">
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+              <div className="flex gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('standar')}
+                  className={`rounded-md px-3 py-1 text-xs font-medium ${
+                    previewMode === 'standar' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  Format Standar (A–H)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!activeTemplate) {
+                      setDriveModalMode('template');
+                      setDriveModalOpen(true);
+                      return;
+                    }
+                    setPreviewMode('drive');
+                  }}
+                  className={`rounded-md px-3 py-1 text-xs font-medium ${
+                    previewMode === 'drive' ? 'bg-blue-700 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {activeTemplate ? `Sesuai Template Drive (${activeTemplate.fileName.slice(0, 22)})` : 'Pilih Template Drive...'}
+                </button>
+              </div>
+              {activeTemplate && previewMode === 'drive' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDriveModalMode('template');
+                    setDriveModalOpen(true);
+                  }}
+                  className="text-xs font-medium text-blue-700 hover:underline"
+                >
+                  Ganti Template
+                </button>
+              )}
             </div>
-            <div><h4 className="font-semibold text-navy-900">B. Identifikasi</h4><p className="mt-1 whitespace-pre-wrap text-slate-700">{previewPlan.materialSummary || '-'}</p></div>
-            <div><h4 className="font-semibold text-navy-900">C. Desain Pembelajaran</h4><p className="mt-1 text-slate-700">CP: {cpMap.get(previewPlan.cpId || '')?.code ?? '-'} · TP: {(previewPlan.objectiveIds ?? []).map((id) => tpMap.get(id)?.code ?? id).join(', ') || '-'}</p></div>
-            <div><h4 className="font-semibold text-navy-900">D. Pengalaman Belajar</h4><p className="mt-1 text-slate-700"><strong>Memahami:</strong> {previewPlan.expUnderstand || '-'}<br /><strong>Mengaplikasi:</strong> {previewPlan.expApply || '-'}<br /><strong>Merefleksi:</strong> {previewPlan.expReflect || '-'}</p></div>
-            <div><h4 className="font-semibold text-navy-900">E. Kegiatan Pembelajaran</h4><p className="mt-1 whitespace-pre-wrap text-slate-700"><strong>Awal:</strong> {previewPlan.activityOpening || '-'}{'\n'}<strong>Inti:</strong> {previewPlan.activityCore || '-'}{'\n'}<strong>Penutup:</strong> {previewPlan.activityClosing || '-'}</p></div>
-            <div><h4 className="font-semibold text-navy-900">F. Asesmen</h4><p className="mt-1 text-slate-700">Diagnostik: {previewPlan.assessmentDiagnostic || '-'} · Formatif: {previewPlan.assessmentFormative || '-'} · Sumatif: {previewPlan.assessmentSummative || '-'}</p></div>
-            <div><h4 className="font-semibold text-navy-900">H. Refleksi &amp; Tindak Lanjut</h4><p className="mt-1 text-slate-700">Pengayaan: {previewPlan.enrichment || '-'} · Remedial: {previewPlan.remedial || '-'}</p></div>
-            <div className="flex justify-end gap-2 border-t border-slate-200 pt-3">
-              <Button variant="secondary" size="sm" onClick={() => handleExportDoc(previewPlan)}>Unduh DOCX</Button>
-              <Button size="sm" onClick={() => handleExportPdf(previewPlan)}>Unduh PDF</Button>
+
+            {previewMode === 'drive' && activeTemplate ? (
+              <div className="print-only-sheet max-h-[60vh] overflow-y-auto rounded-md border border-slate-300 bg-white p-6">
+                <div
+                  className="rpm-drive-template"
+                  dangerouslySetInnerHTML={{ __html: renderedDriveTemplateHtml }}
+                />
+              </div>
+            ) : (
+              <div className="print-only-sheet max-h-[60vh] space-y-4 overflow-y-auto">
+                <div className="grid gap-2 rounded-md border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 text-xs">
+                  <div><span className="text-slate-500">Sekolah:</span> <strong>{previewPlan.schoolName || '-'}</strong></div>
+                  <div><span className="text-slate-500">Guru:</span> <strong>{previewPlan.teacherName || '-'}</strong></div>
+                  <div><span className="text-slate-500">Mapel:</span> <strong>{subjectMap.get(previewPlan.subjectId) ?? '-'}</strong></div>
+                  <div><span className="text-slate-500">Kelas / Fase:</span> <strong>{classMap.get(previewPlan.classId) ?? '-'} / Fase {previewPlan.phase}</strong></div>
+                  <div><span className="text-slate-500">Semester:</span> <strong>{previewPlan.semester}</strong></div>
+                  <div><span className="text-slate-500">Alokasi Waktu:</span> <strong>{previewPlan.timeAllocation || '-'}</strong></div>
+                </div>
+                <div><h4 className="font-semibold text-navy-900">B. Identifikasi</h4><p className="mt-1 whitespace-pre-wrap text-slate-700">{previewPlan.materialSummary || '-'}</p></div>
+                <div><h4 className="font-semibold text-navy-900">C. Desain Pembelajaran</h4><p className="mt-1 text-slate-700">CP: {cpMap.get(previewPlan.cpId || '')?.code ?? '-'} · TP: {(previewPlan.objectiveIds ?? []).map((id) => tpMap.get(id)?.code ?? id).join(', ') || '-'}</p></div>
+                <div><h4 className="font-semibold text-navy-900">D. Pengalaman Belajar</h4><p className="mt-1 text-slate-700"><strong>Memahami:</strong> {previewPlan.expUnderstand || '-'}<br /><strong>Mengaplikasi:</strong> {previewPlan.expApply || '-'}<br /><strong>Merefleksi:</strong> {previewPlan.expReflect || '-'}</p></div>
+                <div><h4 className="font-semibold text-navy-900">E. Kegiatan Pembelajaran</h4><p className="mt-1 whitespace-pre-wrap text-slate-700"><strong>Awal:</strong> {previewPlan.activityOpening || '-'}{'\n'}<strong>Inti:</strong> {previewPlan.activityCore || '-'}{'\n'}<strong>Penutup:</strong> {previewPlan.activityClosing || '-'}</p></div>
+                <div><h4 className="font-semibold text-navy-900">F. Asesmen</h4><p className="mt-1 text-slate-700">Diagnostik: {previewPlan.assessmentDiagnostic || '-'} · Formatif: {previewPlan.assessmentFormative || '-'} · Sumatif: {previewPlan.assessmentSummative || '-'}</p></div>
+                <div><h4 className="font-semibold text-navy-900">H. Refleksi &amp; Tindak Lanjut</h4><p className="mt-1 text-slate-700">Pengayaan: {previewPlan.enrichment || '-'} · Remedial: {previewPlan.remedial || '-'}</p></div>
+              </div>
+            )}
+
+            <div className="no-print flex flex-wrap justify-end gap-2 border-t border-slate-200 pt-3">
+              {previewMode === 'drive' && activeTemplate ? (
+                <>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() =>
+                      exportHtmlAsWordDoc(
+                        renderedDriveTemplateHtml,
+                        `rpm-${previewPlan.title}`,
+                        previewPlan.title
+                      )
+                    }
+                  >
+                    <Download className="h-3.5 w-3.5" /> Unduh DOCX (Template Drive)
+                  </Button>
+                  <Button size="sm" onClick={() => window.print()}>
+                    <Printer className="h-3.5 w-3.5" /> Cetak / PDF (Template Drive)
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="secondary" size="sm" onClick={() => handleExportDoc(previewPlan)}>Unduh DOCX</Button>
+                  <Button size="sm" onClick={() => handleExportPdf(previewPlan)}>Unduh PDF</Button>
+                </>
+              )}
             </div>
           </div>
         )}
       </Modal>
+
+      <RpmFromDriveModal
+        open={driveModalOpen}
+        initialMode={driveModalMode}
+        activeTemplate={activeTemplate}
+        onTemplateChange={(tpl) => {
+          setActiveTemplate(tpl);
+          if (tpl && previewPlan) setPreviewMode('drive');
+          if (!tpl) setPreviewMode('standar');
+        }}
+        onGenerated={handleGeneratedFromDrive}
+        onClose={() => setDriveModalOpen(false)}
+        defaultSchoolName={schoolsQ.data?.[0]?.name || 'SMA Negeri 10 Samarinda'}
+        defaultTeacherName={profile?.displayName || user?.displayName || ''}
+        subjects={subjectsQ.data ?? []}
+        classes={classesQ.data ?? []}
+        outcomes={cpQ.data ?? []}
+        objectives={tpQ.data ?? []}
+        paths={atpQ.data ?? []}
+      />
+
+      <LearningPlanIoModal
+        open={ioModalOpen}
+        onClose={() => setIoModalOpen(false)}
+        plans={plansQ.data ?? []}
+        lookups={{
+          subjects: subjectsQ.data ?? [],
+          classes: classesQ.data ?? [],
+          outcomes: cpQ.data ?? [],
+          objectives: tpQ.data ?? [],
+          paths: atpQ.data ?? [],
+          defaultSchoolName: schoolsQ.data?.[0]?.name || 'SMA Negeri 10 Samarinda',
+          defaultTeacherName: profile?.displayName || user?.displayName || '',
+        }}
+        onImported={() => mut.invalidate()}
+        onOpenDriveTemplate={() => {
+          setDriveModalMode('template');
+          setDriveModalOpen(true);
+        }}
+      />
 
       <ConfirmModal
         open={Boolean(confirmDel)}

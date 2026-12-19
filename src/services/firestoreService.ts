@@ -15,7 +15,16 @@ import {
   type QueryConstraint,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase.ts';
-import type { ActivityLog } from '../types/index.ts';
+import type {
+  ActivityLog,
+  ExamAttempt,
+  ExamPaperItem,
+  ExamParticipant,
+  ExamSession,
+  QuestionItem,
+  QuestionType,
+} from '../types/index.ts';
+import { buildPublicPayloadJson } from '../utils/questionTextImport.ts';
 
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const cleaned: Record<string, unknown> = {};
@@ -85,26 +94,213 @@ export async function getDocById<T extends { id: string }>(
   }
 }
 
+const LEARNING_PLAN_STRING_LIMITS: Record<string, number> = {
+  title: 220,
+  schoolName: 200,
+  teacherName: 150,
+  academicYearId: 128,
+  subjectId: 128,
+  classId: 128,
+  phase: 20,
+  timeAllocation: 80,
+  cpId: 128,
+  atpId: 128,
+  studentCharacteristics: 6000,
+  materialSummary: 10000,
+  initialCompetency: 6000,
+  learningNeeds: 6000,
+  pedagogicalPractice: 6000,
+  learningEnvironment: 4000,
+  digitalTechnology: 4000,
+  learningPartnership: 4000,
+  expUnderstand: 6000,
+  expApply: 6000,
+  expReflect: 6000,
+  activityOpening: 6000,
+  activityCore: 20000,
+  activityClosing: 5000,
+  assessmentDiagnostic: 4000,
+  assessmentFormative: 4000,
+  assessmentSummative: 4000,
+  references: 4000,
+  teacherReflection: 4000,
+  studentReflection: 4000,
+  enrichment: 4000,
+  remedial: 4000,
+};
+
+const LEARNING_PLAN_LIST_KEYS = new Set(['objectiveIds', 'mediaIds', 'assessmentIds']);
+
+function sanitizeLearningPlanPayload(raw: Record<string, unknown>, isCreate: boolean): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (v === undefined || v === null) continue;
+    if (k in LEARNING_PLAN_STRING_LIMITS) {
+      out[k] = String(v).slice(0, LEARNING_PLAN_STRING_LIMITS[k]);
+    } else if (LEARNING_PLAN_LIST_KEYS.has(k)) {
+      if (Array.isArray(v)) {
+        out[k] = v.filter((x) => typeof x === 'string' && x.length > 0).slice(0, 80);
+      }
+    } else if (k === 'semester') {
+      out[k] = v === 'Genap' ? 'Genap' : 'Ganjil';
+    } else if (k === 'status') {
+      out[k] = v === 'final' || v === 'arsip' ? v : 'draft';
+    } else if (k === 'revisionNumber') {
+      const n = Number(v);
+      out[k] = Number.isFinite(n) && n >= 0 ? Math.round(n) : 1;
+    }
+  }
+  if (isCreate) {
+    if (!out.title) out.title = 'Rencana Pembelajaran Mendalam';
+    if (typeof out.subjectId !== 'string') out.subjectId = '';
+    if (typeof out.classId !== 'string') out.classId = '';
+    if (!out.phase) out.phase = 'E';
+    if (!out.semester) out.semester = 'Ganjil';
+    if (!out.status) out.status = 'draft';
+  }
+  return out;
+}
+
+const LEARNING_PLAN_REQUIRED_KEYS = [
+  'ownerId',
+  'title',
+  'subjectId',
+  'classId',
+  'phase',
+  'semester',
+  'status',
+  'createdAt',
+  'updatedAt',
+];
+
+function summarizePayloadShape(payload: Record<string, unknown>, requiredKeys?: string[]): Record<string, unknown> {
+  const shape: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(payload)) {
+    if (typeof v === 'string') shape[k] = `string(${v.length})`;
+    else if (Array.isArray(v)) shape[k] = `array(${v.length})`;
+    else if (typeof v === 'number') shape[k] = `number(${Number.isFinite(v) ? 'finite' : 'non-finite'})`;
+    else if (typeof v === 'boolean') shape[k] = 'boolean';
+    else if (v === null) shape[k] = 'null';
+    else shape[k] = typeof v;
+  }
+  const missingRequired = requiredKeys ? requiredKeys.filter((k) => !(k in payload)) : [];
+  return { keysCount: Object.keys(payload).length, missingRequired, shape };
+}
+
 export async function createDocRecord(
   collectionName: string,
   data: Record<string, unknown>,
   audit?: { module: string; action: string; detail: string }
 ): Promise<string> {
   const uid = requireUid();
+  const normalized =
+    collectionName === 'learning_plans' ? sanitizeLearningPlanPayload(data, true) : data;
+  const payload = stripUndefined({
+    ...normalized,
+    ownerId: uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
   try {
-    const payload = stripUndefined({
-      ...data,
-      ownerId: uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
     const ref = await addDoc(collection(db, collectionName), payload);
     if (audit) {
       void logActivity(audit.module, audit.action, audit.detail);
     }
     return ref.id;
   } catch (error) {
+    const errCode =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : '';
+    if (errCode === 'permission-denied' && auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true);
+        const retryRef = await addDoc(collection(db, collectionName), payload);
+        if (audit) {
+          void logActivity(audit.module, audit.action, audit.detail);
+        }
+        return retryRef.id;
+      } catch (retryError) {
+        if (collectionName === 'learning_plans') {
+          let emailVerifiedClaim: unknown = undefined;
+          try {
+            const tokenRes = await auth.currentUser.getIdTokenResult();
+            emailVerifiedClaim = tokenRes.claims?.email_verified;
+          } catch {
+            // ignore token diagnostic error
+          }
+          console.error('learning_plans create diagnostic (non-PII):', {
+            emailVerifiedClaim,
+            ...summarizePayloadShape(payload, LEARNING_PLAN_REQUIRED_KEYS),
+          });
+        }
+        handleFirestoreError(retryError, OperationType.CREATE, collectionName);
+      }
+    }
+    if (collectionName === 'learning_plans') {
+      console.error('learning_plans create diagnostic (non-PII):', summarizePayloadShape(payload, LEARNING_PLAN_REQUIRED_KEYS));
+    }
     handleFirestoreError(error, OperationType.CREATE, collectionName);
+  }
+}
+
+export async function batchCreateLearningPlans(
+  records: Array<Record<string, unknown>>
+): Promise<number> {
+  const uid = requireUid();
+  if (records.length === 0) return 0;
+
+  const commitChunks = async () => {
+    const CHUNK = 200;
+    let written = 0;
+    for (let i = 0; i < records.length; i += CHUNK) {
+      const slice = records.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (const r of slice) {
+        const ref = doc(collection(db, 'learning_plans'));
+        const normalized = sanitizeLearningPlanPayload(r, true);
+        const payload = stripUndefined({
+          ...normalized,
+          ownerId: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(ref, payload);
+        written += 1;
+      }
+      await batch.commit();
+    }
+    return written;
+  };
+
+  try {
+    const written = await commitChunks();
+    void logActivity(
+      'Rencana Pembelajaran',
+      'Impor Rencana Pembelajaran',
+      `Mengimpor ${written} dokumen Rencana Pembelajaran Mendalam.`
+    );
+    return written;
+  } catch (error) {
+    const errCode =
+      typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : '';
+    if (errCode === 'permission-denied' && auth.currentUser) {
+      try {
+        await auth.currentUser.getIdToken(true);
+        const written = await commitChunks();
+        void logActivity(
+          'Rencana Pembelajaran',
+          'Impor Rencana Pembelajaran',
+          `Mengimpor ${written} dokumen Rencana Pembelajaran Mendalam.`
+        );
+        return written;
+      } catch (retryError) {
+        handleFirestoreError(retryError, OperationType.WRITE, 'learning_plans');
+      }
+    }
+    handleFirestoreError(error, OperationType.WRITE, 'learning_plans');
   }
 }
 
@@ -115,7 +311,9 @@ export async function updateDocRecord(
   audit?: { module: string; action: string; detail: string }
 ): Promise<void> {
   try {
-    const cleaned = stripUndefined({ ...data });
+    const normalized =
+      collectionName === 'learning_plans' ? sanitizeLearningPlanPayload(data, false) : data;
+    const cleaned = stripUndefined({ ...normalized });
     delete cleaned.id;
     delete cleaned.ownerId;
     delete cleaned.createdAt;
@@ -277,6 +475,102 @@ export async function batchUpsertResults(
     void logActivity('Instrumen Asesmen', 'Simpan Nilai', `Menyimpan hasil asesmen ${records.length} siswa.`);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'assessment_results');
+  }
+}
+
+export async function batchCreateStudents(
+  records: Array<{
+    nis: string;
+    nisn?: string;
+    fullName: string;
+    gender: 'L' | 'P';
+    classId: string;
+    status: 'aktif' | 'mutasi' | 'lulus';
+    email?: string;
+    notes?: string;
+  }>
+): Promise<number> {
+  const uid = requireUid();
+  if (records.length === 0) return 0;
+  try {
+    const CHUNK = 400;
+    let written = 0;
+    for (let i = 0; i < records.length; i += CHUNK) {
+      const slice = records.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (const r of slice) {
+        const ref = doc(collection(db, 'students'));
+        batch.set(ref, {
+          ownerId: uid,
+          nis: r.nis.trim().slice(0, 40),
+          nisn: (r.nisn || '').trim().slice(0, 40),
+          fullName: r.fullName.trim().slice(0, 150),
+          gender: r.gender,
+          classId: r.classId.slice(0, 128),
+          status: r.status,
+          email: (r.email || '').trim().toLowerCase().slice(0, 200),
+          notes: (r.notes || '').trim().slice(0, 400),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        written += 1;
+      }
+      await batch.commit();
+    }
+    void logActivity('Siswa', 'Impor Excel Siswa', `Mengimpor ${written} data siswa dari berkas Excel.`);
+    return written;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'students');
+  }
+}
+
+export async function batchImportMediaFiles(
+  records: Array<{
+    id: string;
+    title: string;
+    category: string;
+    fileType: 'PDF' | 'DOCX' | 'XLSX' | 'PPTX' | 'JPG' | 'PNG' | 'MP4' | 'LINK';
+    url: string;
+    fileName?: string;
+    tags?: string[];
+    subjectId?: string;
+    description?: string;
+  }>
+): Promise<number> {
+  const uid = requireUid();
+  if (records.length === 0) return 0;
+  try {
+    const CHUNK = 400;
+    let written = 0;
+    for (let i = 0; i < records.length; i += CHUNK) {
+      const slice = records.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (const r of slice) {
+        const safeId = r.id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+        const ref = doc(db, 'media_files', safeId);
+        batch.set(ref, {
+          ownerId: uid,
+          title: r.title.trim().slice(0, 200),
+          category: r.category.trim().slice(0, 80),
+          fileType: r.fileType,
+          url: r.url.trim().slice(0, 1000),
+          fileName: (r.fileName || '').trim().slice(0, 240),
+          fileSizeKb: 0,
+          tags: (r.tags || []).slice(0, 20).map((t) => t.trim().slice(0, 40)).filter(Boolean),
+          subjectId: (r.subjectId || '').slice(0, 128),
+          description: (r.description || '').trim().slice(0, 1500),
+          status: 'aktif',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        written += 1;
+      }
+      await batch.commit();
+    }
+    void logActivity('Media Pembelajaran', 'Impor Smarimatika', `Mengimpor ${written} materi dari smarimatika.my.id ke bank media.`);
+    return written;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'media_files');
   }
 }
 
@@ -553,3 +847,310 @@ export async function seedInitialSchoolData(teacherName: string, schoolName = 'S
   await batch.commit();
   void logActivity('Master Data', 'Inisialisasi Awal', 'Menyiapkan data contoh awal sekolah, kelas, siswa, CP, TP, ATP, Kaldik, dan jadwal.');
 }
+
+/* ============================================================================
+ * Bank Soal & Ujian Online Helpers
+ * ============================================================================ */
+
+export function generateExamCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const buf = new Uint8Array(6);
+  crypto.getRandomValues(buf);
+  let code = '';
+  for (let i = 0; i < buf.length; i += 1) {
+    code += chars[buf[i] % chars.length];
+  }
+  return `UJ-${code}`;
+}
+
+export async function batchCreateQuestions(
+  records: Array<{
+    subjectId?: string;
+    objectiveId?: string;
+    topic?: string;
+    difficulty: 'mudah' | 'sedang' | 'sulit';
+    type: QuestionType;
+    stem: string;
+    points: number;
+    explanation?: string;
+    payloadJson: string;
+  }>
+): Promise<number> {
+  const uid = requireUid();
+  if (records.length === 0) return 0;
+  try {
+    const CHUNK = 350;
+    let written = 0;
+    for (let i = 0; i < records.length; i += CHUNK) {
+      const slice = records.slice(i, i + CHUNK);
+      const batch = writeBatch(db);
+      for (const r of slice) {
+        const ref = doc(collection(db, 'questions'));
+        batch.set(ref, {
+          ownerId: uid,
+          subjectId: (r.subjectId || '').slice(0, 128),
+          objectiveId: (r.objectiveId || '').slice(0, 128),
+          topic: (r.topic || '').trim().slice(0, 150),
+          difficulty: r.difficulty,
+          type: r.type,
+          stem: r.stem.trim().slice(0, 4000),
+          points: Math.min(Math.max(Number(r.points || 0), 0), 1000),
+          explanation: (r.explanation || '').trim().slice(0, 2000),
+          payloadJson: r.payloadJson.slice(0, 8000),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        written += 1;
+      }
+      await batch.commit();
+    }
+    void logActivity('Bank Soal', 'Impor Soal Teks', `Mengimpor ${written} butir soal berformat LaTeX ke Bank Soal.`);
+    return written;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'questions');
+  }
+}
+
+export async function listExamPaperItems(examId: string): Promise<ExamPaperItem[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'exam_sessions', examId, 'paper'), limit(200)));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as ExamPaperItem)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `exam_sessions/${examId}/paper`);
+  }
+}
+
+export async function listExamParticipants(examId: string): Promise<ExamParticipant[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'exam_sessions', examId, 'participants'), limit(200)));
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as ExamParticipant)
+      .sort((a, b) => a.fullName.localeCompare(b.fullName, 'id'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `exam_sessions/${examId}/participants`);
+  }
+}
+
+export async function saveExamSessionFull(params: {
+  examId?: string;
+  isNew: boolean;
+  title: string;
+  examCode: string;
+  subjectId?: string;
+  classId?: string;
+  durationMinutes: number;
+  startAt?: string;
+  endAt?: string;
+  instructions?: string;
+  status: 'draft' | 'aktif' | 'selesai';
+  shuffleQuestions: boolean;
+  showResultToStudent: boolean;
+  selectedQuestions: QuestionItem[];
+  participants: Array<{
+    studentId: string;
+    nis: string;
+    fullName: string;
+    className: string;
+    email: string;
+  }>;
+}): Promise<string> {
+  const uid = requireUid();
+  const examRef = params.examId ? doc(db, 'exam_sessions', params.examId) : doc(collection(db, 'exam_sessions'));
+  const examId = examRef.id;
+
+  const cleanParticipants = params.participants
+    .map((p) => ({
+      ...p,
+      email: p.email.trim().toLowerCase().slice(0, 200),
+    }))
+    .filter((p) => p.email.includes('@'))
+    .slice(0, 200);
+
+  const allowedEmails = Array.from(new Set(cleanParticipants.map((p) => p.email))).slice(0, 200);
+  const selectedQuestions = params.selectedQuestions.slice(0, 200);
+  const totalPoints = selectedQuestions.reduce((acc, q) => acc + Number(q.points || 0), 0);
+
+  const sessionPayload: Record<string, unknown> = {
+    title: params.title.trim().slice(0, 200),
+    examCode: params.examCode.trim().toUpperCase().slice(0, 20),
+    subjectId: (params.subjectId || '').slice(0, 128),
+    classId: (params.classId || '').slice(0, 128),
+    durationMinutes: Math.min(Math.max(Number(params.durationMinutes || 60), 5), 600),
+    startAt: (params.startAt || '').slice(0, 40),
+    endAt: (params.endAt || '').slice(0, 40),
+    instructions: (params.instructions || '').trim().slice(0, 2000),
+    status: params.status,
+    shuffleQuestions: Boolean(params.shuffleQuestions),
+    showResultToStudent: Boolean(params.showResultToStudent),
+    allowedEmails,
+    allowedStudentCount: cleanParticipants.length,
+    questionCount: selectedQuestions.length,
+    totalPoints,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (params.isNew) {
+      await setDoc(examRef, {
+        ...sessionPayload,
+        ownerId: uid,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(examRef, sessionPayload);
+      // Remove previous paper & participant snapshots before rebuilding cleanly
+      const [oldPaper, oldParticipants] = await Promise.all([
+        getDocs(query(collection(db, 'exam_sessions', examId, 'paper'), limit(200))),
+        getDocs(query(collection(db, 'exam_sessions', examId, 'participants'), limit(200))),
+      ]);
+      const delBatch = writeBatch(db);
+      let delCount = 0;
+      for (const d of oldPaper.docs) {
+        delBatch.delete(d.ref);
+        delCount += 1;
+      }
+      for (const d of oldParticipants.docs) {
+        delBatch.delete(d.ref);
+        delCount += 1;
+      }
+      if (delCount > 0) await delBatch.commit();
+    }
+
+    // Write answer-stripped paper items + selected participants in safe batches
+    const paperBatch = writeBatch(db);
+    selectedQuestions.forEach((q, idx) => {
+      const safeItemId = `q_${String(idx + 1).padStart(3, '0')}`;
+      const pRef = doc(db, 'exam_sessions', examId, 'paper', safeItemId);
+      paperBatch.set(pRef, {
+        ownerId: uid,
+        examId,
+        sourceQuestionId: q.id.slice(0, 128),
+        orderIndex: idx + 1,
+        type: q.type,
+        stem: q.stem.slice(0, 4000),
+        points: Math.max(Number(q.points || 0), 0),
+        publicPayloadJson: buildPublicPayloadJson(q.type, q.payloadJson).slice(0, 8000),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    if (selectedQuestions.length > 0) await paperBatch.commit();
+
+    const partBatch = writeBatch(db);
+    cleanParticipants.forEach((p) => {
+      const safePartId = p.studentId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+      const partRef = doc(db, 'exam_sessions', examId, 'participants', safePartId);
+      partBatch.set(partRef, {
+        ownerId: uid,
+        examId,
+        studentId: p.studentId.slice(0, 128),
+        nis: p.nis.slice(0, 40),
+        fullName: p.fullName.slice(0, 150),
+        className: p.className.slice(0, 60),
+        email: p.email,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    if (cleanParticipants.length > 0) await partBatch.commit();
+
+    void logActivity(
+      'Ujian Online',
+      params.isNew ? 'Buat Ujian' : 'Perbarui Ujian',
+      `Menyimpan ujian "${params.title}" (${selectedQuestions.length} soal, ${cleanParticipants.length} peserta terpilih).`
+    );
+    return examId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `exam_sessions/${examId}`);
+  }
+}
+
+export async function listAllowedActiveExamsForStudent(studentEmail: string): Promise<ExamSession[]> {
+  const emailLower = studentEmail.trim().toLowerCase();
+  if (!emailLower) return [];
+  try {
+    const q = query(
+      collection(db, 'exam_sessions'),
+      where('status', '==', 'aktif'),
+      where('allowedEmails', 'array-contains', emailLower),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as ExamSession);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'exam_sessions');
+  }
+}
+
+export async function listMyStudentExamAttempts(studentUid: string): Promise<ExamAttempt[]> {
+  try {
+    const q = query(
+      collection(db, 'exam_attempts'),
+      where('studentUid', '==', studentUid),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, unknown>) }) as ExamAttempt);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'exam_attempts');
+  }
+}
+
+export async function submitStudentExamAttempt(params: {
+  exam: ExamSession;
+  studentName: string;
+  studentNis?: string;
+  answers: Record<string, unknown>;
+}): Promise<string> {
+  const user = auth.currentUser;
+  if (!user || !user.email) {
+    throw new Error('Silakan masuk dengan akun Google siswa terlebih dahulu.');
+  }
+  const emailLower = user.email.trim().toLowerCase();
+  const attemptId = `${params.exam.id}__${user.uid}`;
+  const ref = doc(db, 'exam_attempts', attemptId);
+  try {
+    await setDoc(ref, {
+      ownerId: params.exam.ownerId,
+      examId: params.exam.id,
+      examTitle: params.exam.title.slice(0, 200),
+      examCode: params.exam.examCode.slice(0, 20),
+      studentUid: user.uid,
+      studentEmail: emailLower.slice(0, 200),
+      studentName: params.studentName.trim().slice(0, 150) || emailLower,
+      studentNis: (params.studentNis || '').trim().slice(0, 40),
+      answersJson: JSON.stringify(params.answers).slice(0, 25000),
+      submittedAt: new Date().toISOString(),
+      status: 'submitted',
+      score: 0,
+      maxScore: params.exam.totalPoints || 100,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return attemptId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `exam_attempts/${attemptId}`);
+  }
+}
+
+export async function gradeExamAttemptRecord(
+  attemptId: string,
+  score: number,
+  maxScore: number,
+  breakdownJson: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'exam_attempts', attemptId), {
+      status: 'graded',
+      score,
+      maxScore,
+      breakdownJson: breakdownJson.slice(0, 15000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `exam_attempts/${attemptId}`);
+  }
+}
+

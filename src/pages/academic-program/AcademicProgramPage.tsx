@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { Download, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
+import { CalendarCheck2, Download, FolderOpen, Image as ImageIcon, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
   useAcademicYears,
   useAnnualPrograms,
@@ -26,6 +28,13 @@ import {
 } from '../../components/ui/Primitives.tsx';
 import { exportToExcel, exportToPdf } from '../../utils/export.ts';
 import { MONTHS_GANJIL, MONTHS_GENAP, formatDateIndo } from '../../utils/format.ts';
+import { syncKaldikSman10ToFirestore } from '../../services/kaldikSyncService.ts';
+import {
+  KALDIK_SMAN10_EVENTS,
+  KALDIK_SMAN10_IMAGE_URL,
+  KALDIK_SMAN10_META,
+  KALDIK_SMAN10_MONTHS,
+} from '../../data/kaldikSman10Data.ts';
 import type { SemesterAllocation } from '../../types/index.ts';
 
 type Tab = 'kaldik' | 'prota' | 'prosem';
@@ -33,6 +42,9 @@ type Tab = 'kaldik' | 'prota' | 'prosem';
 export function AcademicProgramPage() {
   const [tab, setTab] = useState<Tab>('kaldik');
   const { notify } = useToast();
+  const qc = useQueryClient();
+  const [syncingKaldik, setSyncingKaldik] = useState(false);
+  const [showKaldikImage, setShowKaldikImage] = useState(false);
 
   const yearsQ = useAcademicYears();
   const subjectsQ = useSubjects();
@@ -180,6 +192,26 @@ export function AcademicProgramPage() {
     else exportToExcel(cfg);
   };
 
+  const handleSyncKaldikSman10 = async () => {
+    setSyncingKaldik(true);
+    try {
+      const res = await syncKaldikSman10ToFirestore();
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['academic_years'] }),
+        qc.invalidateQueries({ queryKey: ['semesters'] }),
+        qc.invalidateQueries({ queryKey: ['calendar_events'] }),
+        qc.invalidateQueries({ queryKey: ['activity_logs'] }),
+      ]);
+      notify(
+        `Kaldik SMAN 10 Samarinda 2026–2027 tersinkron (${res.insertedEvents} agenda baru, ${res.updatedEvents} diperbarui).`
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal menyinkronkan Kaldik SMAN 10 Samarinda.', 'error');
+    } finally {
+      setSyncingKaldik(false);
+    }
+  };
+
   const effectiveCount = (eventsQ.data ?? []).filter((e) => e.isEffectiveDay).length;
   const nonEffectiveCount = (eventsQ.data ?? []).filter((e) => !e.isEffectiveDay).length;
   const monthsForForm = form.semester === 'Genap' ? MONTHS_GENAP : MONTHS_GANJIL;
@@ -224,11 +256,75 @@ export function AcademicProgramPage() {
         )}
       </div>
 
+      {/* Official Kaldik SMAN 10 Samarinda 2026-2027 Sync Card */}
+      {tab === 'kaldik' && (
+        <Panel className="border-blue-200 bg-blue-50/40 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Kalender Pendidikan Resmi — {KALDIK_SMAN10_META.schoolName} (TA {KALDIK_SMAN10_META.academicYearLabel})
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-600">
+                Ganjil: <strong>{KALDIK_SMAN10_META.effectiveDaysGanjil} hari / {KALDIK_SMAN10_META.effectiveWeeksGanjil} minggu efektif</strong>
+                {' · '}
+                Genap: <strong>{KALDIK_SMAN10_META.effectiveDaysGenap} hari / {KALDIK_SMAN10_META.effectiveWeeksGenap} minggu efektif</strong>
+                {' · '}
+                Total: <strong>{KALDIK_SMAN10_META.totalEffectiveDays} hari / {KALDIK_SMAN10_META.totalEffectiveWeeks} minggu efektif</strong>
+                {' · '}({KALDIK_SMAN10_EVENTS.length} agenda dari lampiran resmi)
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                Kepala Sekolah: {KALDIK_SMAN10_META.principalName} (NIP {KALDIK_SMAN10_META.principalNip})
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setShowKaldikImage(true)}>
+                <ImageIcon className="h-3.5 w-3.5" /> Lihat Gambar Kaldik
+              </Button>
+              <Link
+                to="/drive"
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <FolderOpen className="h-3.5 w-3.5" /> Cek Berkas Drive
+              </Link>
+              <Button size="sm" disabled={syncingKaldik} onClick={() => void handleSyncKaldikSman10()}>
+                <CalendarCheck2 className="h-3.5 w-3.5" />
+                {syncingKaldik ? 'Menyinkronkan...' : 'Sinkronkan ke Kaldik'}
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-3 overflow-x-auto rounded-md border border-slate-200 bg-white">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-3 py-1.5">Semester</th>
+                  <th className="px-3 py-1.5">Bulan</th>
+                  <th className="px-3 py-1.5 text-right">Hari Efektif</th>
+                  <th className="px-3 py-1.5 text-right">Minggu</th>
+                  <th className="px-3 py-1.5">Agenda Utama</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {KALDIK_SMAN10_MONTHS.map((m) => (
+                  <tr key={`${m.month}-${m.year}`} className="hover:bg-slate-50">
+                    <td className="px-3 py-1.5 text-slate-600">{m.semester}</td>
+                    <td className="px-3 py-1.5 font-medium text-slate-900 whitespace-nowrap">{m.month} {m.year}</td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums">{m.effectiveDays}</td>
+                    <td className="px-3 py-1.5 text-right font-mono tabular-nums">{m.effectiveWeeks}</td>
+                    <td className="px-3 py-1.5 text-slate-600">{m.highlights}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
       {eventsQ.isLoading ? (
         <LoadingState />
       ) : tab === 'kaldik' ? (
         (eventsQ.data?.length ?? 0) === 0 ? (
-          <EmptyState title="Belum ada agenda Kaldik" description="Tambahkan hari efektif, hari libur, ujian, dan kegiatan sekolah." action={<Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" /> Tambah Agenda</Button>} />
+          <EmptyState title="Belum ada agenda Kaldik" description="Klik tombol Sinkronkan ke Kaldik di atas untuk memuat seluruh agenda resmi SMA Negeri 10 Samarinda 2026–2027, atau tambahkan manual." action={<Button size="sm" onClick={openCreate}><Plus className="h-4 w-4" /> Tambah Agenda</Button>} />
         ) : (
           <Panel className="overflow-hidden">
             <div className="overflow-x-auto">
@@ -459,6 +555,24 @@ export function AcademicProgramPage() {
             <Button type="submit">Simpan</Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={showKaldikImage}
+        title="Kalender Pendidikan SMA Negeri 10 Samarinda (2026–2027)"
+        onClose={() => setShowKaldikImage(false)}
+        wide
+      >
+        <div className="space-y-3">
+          <img
+            src={KALDIK_SMAN10_IMAGE_URL}
+            alt="Kalender Pendidikan SMA Negeri 10 Samarinda Tahun Pembelajaran 2026-2027"
+            className="w-full rounded-md border border-slate-200"
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" onClick={() => setShowKaldikImage(false)}>Tutup</Button>
+          </div>
+        </div>
       </Modal>
 
       <ConfirmModal
